@@ -7,6 +7,7 @@ const UI = preload("res://scripts/ui.gd")
 const F = preload("res://scripts/ship_factory.gd")
 const M = preload("res://scripts/mats.gd")
 const Spinner = preload("res://scripts/spinner.gd")
+const Warmup = preload("res://scripts/warmup.gd")
 
 enum S { TITLE, PLAY, SHOP, OVER }
 
@@ -18,6 +19,7 @@ var screen: Control
 var pause_box: Control
 var _clock: float = 0.0
 var _shot_i: int = 0
+var _warming: bool = true
 
 
 func _ready() -> void:
@@ -40,6 +42,13 @@ func _ready() -> void:
 	add_child(top)
 	top.add_child(pause_box)
 
+	# Compile shaders behind a loading cover before anything is playable.
+	var warm := Warmup.new()
+	warm.build_hangar = _build_hangar
+	add_child(warm)
+	await warm.finished
+	_warming = false
+
 	if Run.start_screen == "shop":
 		Run.new_run()
 		Run.cogs = 400
@@ -53,7 +62,7 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	# Screenshot hook for automated checks: --shot=prefix --shot-at=2,8,15
-	if Run.shot_prefix != "" and _shot_i < Run.shot_times.size():
+	if not _warming and Run.shot_prefix != "" and _shot_i < Run.shot_times.size():
 		_clock += delta
 		if _clock >= float(Run.shot_times[_shot_i]):
 			var idx := _shot_i
