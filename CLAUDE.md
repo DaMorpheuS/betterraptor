@@ -35,6 +35,44 @@ How changes are verified:
   Run these one at a time, not in parallel.
 - Records are not saved when `--autoplay` or `--god` is set.
 
+## Windows build
+
+The preset "Windows Desktop" in `export_presets.cfg` builds a single x86_64
+exe with the game data embedded. Output goes to `build/`, which is ignored
+by git.
+
+One-time setup: the export templates must match the Godot version exactly.
+Download `Godot_v4.7.2-stable_export_templates.tpz` from the Godot GitHub
+releases (about 1.2 GB; it is a zip) and put these files from its
+`templates/` folder in `~/.local/share/godot/export_templates/4.7.2.stable/`:
+`windows_debug_x86_64.exe`, `windows_debug_x86_64_console.exe`,
+`windows_release_x86_64.exe`, `windows_release_x86_64_console.exe`,
+`version.txt`. After a Godot upgrade, repeat this for the new version.
+
+Build steps:
+
+1. Run the script-error check from "Run and test" first.
+2. `godot --headless --path . --import`
+3. `mkdir -p build/windows && godot --headless --path . --export-release "Windows Desktop" build/windows/BrassTempest.exe`
+   The exit code must be 0 and the output must have no `ERROR` lines.
+4. `cd build && rm -f BrassTempest-windows-test.zip && zip -j BrassTempest-windows-test.zip windows/*`
+
+Notes:
+
+- For a tester who reports a crash, use `--export-debug` instead. It also
+  writes `BrassTempest.console.exe`, which shows the error output; ship
+  both files. Debug builds run slower, so do not use them to judge
+  performance.
+- The exe is unsigned: Windows SmartScreen warns on first run ("More info",
+  then "Run anyway").
+- There is no Wine on the dev machine, so the exe itself is not run here.
+- The export option `shader_baker/enabled` has no effect: materials are
+  built in code, so the baker finds nothing. Shader compile freezes are
+  handled at runtime by `scripts/warmup.gd` instead. Anything new that can
+  appear in a sector (enemy kind, bullet look, pickup, effect with its own
+  material) must be reachable from `_build_sector()` there, or it will
+  freeze the game the first time it shows up.
+
 ## Design
 
 - Gameplay is 2D on the y = 0 plane, rendered in real 3D. -Z is up the screen.
@@ -56,6 +94,7 @@ How changes are verified:
 | `run_state.gd` | Autoload `Run`: run state, prices and buying, input map, record, debug flags |
 | `sfx.gd` | Autoload `Sfx`: synthesised sound effects |
 | `main.gd` | Screen flow: title, sector, shop, game over; hangar backdrop; screenshot hook |
+| `warmup.gd` | Startup loading screen that draws one of everything so shaders compile before play |
 | `game.gd` | One sector: world, camera, spawning, pickups, ramming, state machine up to the boss |
 | `level_gen.gd` | Biome table and wave timeline generation |
 | `terrain.gd` | Scrolling noise terrain chunks, props, water, clouds |
