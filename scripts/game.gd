@@ -1,0 +1,386 @@
+extends Node3D
+## One sector: world setup, spawning, pickups, collisions and flow up to the boss.
+## All gameplay happens on the y = 0 plane; -Z is up the screen.
+
+signal sector_cleared
+signal player_dead
+
+const M = preload("res://scripts/mats.gd")
+const F = preload("res://scripts/ship_factory.gd")
+const LevelGen = preload("res://scripts/level_gen.gd")
+const Terrain = preload("res://scripts/terrain.gd")
+const Bullets = preload("res://scripts/bullets.gd")
+const Fx = preload("res://scripts/fx.gd")
+const Player = preload("res://scripts/player.gd")
+const Enemy = preload("res://scripts/enemy.gd")
+const Boss = preload("res://scripts/boss.gd")
+const Hud = preload("res://scripts/hud.gd")
+const Spinner = preload("res://scripts/spinner.gd")
+
+const CAM_POS := Vector3(0, 35, 8)
+const CAM_TARGET := Vector3(0, 0, 0.8)
+
+var rng := RandomNumberGenerator.new()
+var depth: int = 0
+var level: Dictionary
+var cam: Camera3D
+var cam_base: Transform3D
+var shake: float = 0.0
+var top_z: float = -10.0
+var bottom_z: float = 10.0
+var half_w_top: float = 18.0
+var half_w_bottom: float = 16.0
+
+var player
+var bullets
+var fx
+var terrain
+var hud
+var boss = null
+var targets: Array = []
+var pickups: Array = []
+var bullet_speed_mult: float = 1.0
+var enemy_dmg_mult: float = 1.0
+var can_fire: bool = true
+
+var time: float = 0.0
+var ev_i: int = 0
+var state: String = "waves"
+var state_t: float = 0.0
+var magnet_all: bool = false
+
+
+func _ready() -> void:
+	rng.randomize()
+	depth = Run.sector
+	bullet_speed_mult = 1.05 + 0.06 * depth
+	enemy_dmg_mult = 1.35 + 0.12 * depth
+
+	cam = Camera3D.new()
+	cam.fov = 35.0
+	cam.far = 260.0
+	cam.transform = Transform3D(Basis.looking_at(CAM_TARGET - CAM_POS, Vector3.UP), CAM_POS)
+	add_child(cam)
+	cam.make_current()
+	cam_base = cam.transform
+	_compute_bounds()
+
+	var lrng: RandomNumberGenerator = Run.sector_rng()
+	level = LevelGen.generate(lrng, depth, Run.biome_for(depth), half_w_top - 3.0)
+	var biome: Dictionary = level["biome"]
+	_build_world(biome)
+
+	terrain = Terrain.new()
+	add_child(terrain)
+	var ground_bottom := _ray_to_plane(Vector2(0.5, 1.0), Terrain.BASE_Y)
+	terrain.setup(biome, int(lrng.randi()), ground_bottom.z + 8.0)
+
+	fx = Fx.new()
+	add_child(fx)
+	bullets = Bullets.new()
+	bullets.game = self
+	add_child(bullets)
+
+	hud = Hud.new()
+	add_child(hud)
+	hud.set_sector("Sector %d of %d  -  seed %d" % [depth + 1, Run.MAX_SECTORS, Run.seed_value])
+	hud.banner("SECTOR %d" % (depth + 1), level["title"], 2.6)
+
+	player = Player.new()
+	add_child(player)
+	player.position = Vector3(0, 0, bottom_z - 4.5)
+	player.setup(self)
+
+
+func _build_world(biome: Dictionary) -> void:
+	var env := Environment.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	var fog_c: Color = biome["fog"]
+	sky_mat.sky_top_color = fog_c.lerp(Color(0.3, 0.4, 0.55), 0.5).darkened(0.25)
+	sky_mat.sky_horizon_color = fog_c
+	sky_mat.ground_bottom_color = fog_c.darkened(0.5)
+	sky_mat.ground_horizon_color = fog_c
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 0.45
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.glow_enabled = true
+	env.glow_intensity = 0.55
+	env.glow_hdr_threshold = 1.15
+	env.glow_bloom = 0.04
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_light_color = fog_c
+	env.fog_depth_begin = 40.0
+	env.fog_depth_end = 105.0
+	env.fog_density = 0.55
+	env.ssao_enabled = true
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+
+	var sun := DirectionalLight3D.new()
+	sun.light_color = biome["sun"]
+	sun.light_energy = 0.95
+	sun.rotation_degrees = Vector3(-56, -38, 0)
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 95.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.shadow_blur = 1.6
+	add_child(sun)
+
+
+# ---------------------------------------------------------------- geometry
+
+func _ray_to_plane(uv: Vector2, plane_y: float = 0.0) -> Vector3:
+	var size := get_viewport().get_visible_rect().size
+	var sp := uv * size
+	var o := cam.project_ray_origin(sp)
+	var d := cam.project_ray_normal(sp)
+	return o + d * ((plane_y - o.y) / d.y)
+
+
+func _compute_bounds() -> void:
+	top_z = _ray_to_plane(Vector2(0.5, 0.0)).z
+	bottom_z = _ray_to_plane(Vector2(0.5, 1.0)).z
+	half_w_top = _ray_to_plane(Vector2(1.0, 0.0)).x
+	half_w_bottom = _ray_to_plane(Vector2(1.0, 1.0)).x
+
+
+func half_w_at(z: float) -> float:
+	return lerpf(half_w_bottom, half_w_top, clampf(inverse_lerp(bottom_z, top_z, z), 0.0, 1.0))
+
+
+func mouse_world() -> Vector3:
+	var size := get_viewport().get_visible_rect().size
+	return _ray_to_plane(get_viewport().get_mouse_position() / size)
+
+
+func add_shake(amount: float) -> void:
+	shake = minf(1.5, shake + amount)
+
+
+# ---------------------------------------------------------------- spawning
+
+func spawn_enemy(kind: String, pos: Vector3, opts: Dictionary = {}):
+	var e := Enemy.new()
+	add_child(e)
+	e.setup(self, kind, pos, opts)
+	targets.append(e)
+	return e
+
+
+func despawn(e) -> void:
+	e.alive = false
+	e.queue_free()
+
+
+func _spawn_event(ev: Dictionary) -> void:
+	var kind: String = ev["kind"]
+	if kind == "sweeper":
+		var dir: float = float(ev.get("dir", 1.0))
+		var z: float = lerpf(top_z, bottom_z, float(ev.get("zfrac", 0.2)))
+		spawn_enemy(kind, Vector3(-dir * (half_w_top + 5.0), 0, z), ev)
+	else:
+		spawn_enemy(kind, Vector3(float(ev["x"]), 0, top_z - 3.0), ev)
+
+
+func _spawn_boss() -> void:
+	boss = Boss.new()
+	add_child(boss)
+	boss.setup(self, Run.sector_rng(), depth)
+	targets.append(boss)
+	hud.show_boss(boss.boss_name)
+
+
+# ---------------------------------------------------------------- pickups
+
+func _spawn_pickup(pos: Vector3, type: String, value: int) -> void:
+	var node := Node3D.new()
+	node.position = pos
+	match type:
+		"cog":
+			var sp := Spinner.new()
+			sp.speed = 6.0
+			sp.axis = Vector3(0.4, 1.0, 0.0).normalized()
+			node.add_child(sp)
+			F.part(sp, F.torus(), M.glow("cog", Color(1.0, 0.78, 0.3), 1.2), Vector3.ZERO, Vector3.ZERO, Vector3(0.75, 0.9, 0.75))
+			for i in 4:
+				F.part(sp, F.box(), M.brass(), Vector3.ZERO, Vector3(0, i * 45.0, 0), Vector3(0.95, 0.12, 0.16))
+		"repair":
+			F.part(node, F.box(), M.glow("repair", Color(0.4, 1.0, 0.4), 3.0), Vector3.ZERO, Vector3.ZERO, Vector3(1.0, 0.3, 0.32))
+			F.part(node, F.box(), M.glow("repair", Color(0.4, 1.0, 0.4), 3.0), Vector3.ZERO, Vector3.ZERO, Vector3(0.32, 0.3, 1.0))
+		"bomb":
+			F.part(node, F.sphere(), M.aether(), Vector3.ZERO, Vector3.ZERO, Vector3.ONE * 0.8)
+			F.part(node, F.torus(), M.brass(), Vector3.ZERO, Vector3.ZERO, Vector3(1.1, 0.8, 1.1))
+	add_child(node)
+	var a: float = rng.randf() * TAU
+	pickups.append({"node": node, "type": type, "value": value, "vel": Vector3(cos(a), 0, sin(a)) * rng.randf_range(2.0, 7.0), "pull": 0.0})
+
+
+func _drop_cogs(pos: Vector3, value: int) -> void:
+	var total: int = maxi(1, int(round(value * 0.26 * Run.cog_mult)))
+	var n: int = clampi(int(ceil(total / 6.0)), 1, 14)
+	for i in n:
+		var v: int = total / n + (1 if i < total % n else 0)
+		if v > 0:
+			_spawn_pickup(pos, "cog", v)
+
+
+func _tick_pickups(delta: float) -> void:
+	var pp: Vector3 = player.position
+	var i := pickups.size() - 1
+	while i >= 0:
+		var pk: Dictionary = pickups[i]
+		var node: Node3D = pk["node"]
+		var v: Vector3 = pk["vel"]
+		v = v.lerp(Vector3(0, 0, 4.0), 1.0 - exp(-2.5 * delta))
+		var to := pp - node.position
+		to.y = 0.0
+		var dist := to.length()
+		var gone := false
+		if player.alive and (magnet_all or dist < Run.magnet or float(pk["pull"]) > 0.0):
+			pk["pull"] = float(pk["pull"]) + delta * 40.0
+			v = to.normalized() * (10.0 + float(pk["pull"]))
+			if dist < 1.3:
+				gone = true
+				match pk["type"]:
+					"cog":
+						Run.add_cogs(int(pk["value"]))
+						Run.score += int(pk["value"])
+						Sfx.play("pickup", -14.0, 0.15, 0.03)
+					"repair":
+						Run.hull = minf(Run.max_hull, Run.hull + 20.0)
+						hud.banner("", "Hull repaired +20", 1.0)
+						Sfx.play("buy", -6.0)
+					"bomb":
+						Run.bombs += 1
+						hud.banner("", "Aether bomb +1", 1.0)
+						Sfx.play("buy", -6.0)
+		pk["vel"] = v
+		node.position += v * delta
+		if node.position.z > bottom_z + 4.0:
+			gone = true
+		if gone:
+			node.queue_free()
+			pickups.remove_at(i)
+		i -= 1
+
+
+# ---------------------------------------------------------------- events
+
+func on_enemy_killed(e) -> void:
+	Run.kills += 1
+	Run.score += e.value * 10
+	var pos: Vector3 = e.global_position
+	pos.y = 0.0
+	fx.explosion(pos, clampf(e.radius, 0.7, 2.2))
+	Sfx.play("explode", -7.0, 0.2, 0.03)
+	add_shake(0.14 * e.radius)
+	_drop_cogs(pos, e.value)
+	var roll := rng.randf()
+	if roll < 0.03:
+		_spawn_pickup(pos, "repair", 0)
+	elif roll < 0.042:
+		_spawn_pickup(pos, "bomb", 0)
+	e.queue_free()
+
+
+func on_boss_killed(b) -> void:
+	Run.kills += 1
+	Run.score += b.value * 20
+	var pos: Vector3 = b.global_position
+	pos.y = 0.0
+	_drop_cogs(pos, b.value)
+	_spawn_pickup(pos, "repair", 0)
+	add_shake(1.5)
+	Sfx.play("boom", 0.0)
+	bullets.clear_enemy_bullets()
+	for e in targets:
+		if is_instance_valid(e) and e.alive and not e.is_boss:
+			e.take_damage(9999.0)
+	boss = null
+	hud.hide_boss()
+	hud.banner("SECTOR CLEARED", "Salvage bonus  +%d cogs" % _bonus(), 3.0)
+	Run.add_cogs(_bonus())
+	magnet_all = true
+	state = "cleared"
+	state_t = 0.0
+
+
+func _bonus() -> int:
+	return 40 + 20 * depth
+
+
+func on_player_killed() -> void:
+	fx.explosion(player.position, 3.0)
+	fx.shockwave(player.position, Color(1.0, 0.5, 0.2), 30.0)
+	add_shake(1.5)
+	Sfx.play("boom", 0.0)
+	hud.banner("SHIP LOST", "", 3.0)
+	state = "dead"
+	state_t = 0.0
+
+
+# ---------------------------------------------------------------- main loop
+
+func _process(delta: float) -> void:
+	time += delta
+	state_t += delta
+	terrain.tick(delta)
+
+	match state:
+		"waves":
+			var events: Array = level["events"]
+			while ev_i < events.size() and float(events[ev_i]["t"]) <= time:
+				_spawn_event(events[ev_i])
+				ev_i += 1
+			if ev_i >= events.size() and (targets.is_empty() or time > float(level["duration"]) + 14.0):
+				state = "warning"
+				state_t = 0.0
+				hud.banner("WARNING", "Something enormous approaches", 2.4)
+				Sfx.play("alarm", -4.0)
+		"warning":
+			if state_t > 3.0:
+				_spawn_boss()
+				state = "boss"
+		"boss":
+			if boss != null:
+				hud.set_boss(boss.hp / boss.max_hp)
+		"cleared":
+			if state_t > 4.5:
+				state = "done"
+				sector_cleared.emit()
+		"dead":
+			if state_t > 2.8:
+				state = "done"
+				player_dead.emit()
+
+	player.tick(delta)
+	for e in targets.duplicate():
+		if is_instance_valid(e) and e.alive and not e.is_boss:
+			e.tick(delta)
+	if boss != null and is_instance_valid(boss):
+		boss.tick(delta)
+	bullets.tick(delta)
+	_tick_pickups(delta)
+
+	# Ramming.
+	if player.alive:
+		for e in targets:
+			if is_instance_valid(e) and e.alive and e.hit_test(player.position, player.radius):
+				player.hit(e.ram)
+				if not e.is_boss and not e.is_part:
+					e.take_damage(9999.0)
+
+	targets = targets.filter(func(x): return is_instance_valid(x) and x.alive)
+	hud.refresh(player.shield)
+
+	# Camera shake.
+	shake = maxf(0.0, shake - delta * 2.2)
+	var s := shake * shake * 0.5
+	cam.transform = cam_base.translated(Vector3(rng.randf_range(-s, s), 0, rng.randf_range(-s, s)))

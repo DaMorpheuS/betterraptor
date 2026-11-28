@@ -1,0 +1,242 @@
+extends Node3D
+## The player's ship: movement (keys, pad or mouse), weapons, shield and hull.
+
+const F = preload("res://scripts/ship_factory.gd")
+const M = preload("res://scripts/mats.gd")
+const Fx = preload("res://scripts/fx.gd")
+
+var game
+var radius: float = 0.6
+var alive: bool = true
+var shield: float = 0.0
+var shield_delay: float = 0.0
+var invuln: float = 0.0
+var cds: Dictionary = {}
+var mouse_mode: bool = false
+var vel: Vector3 = Vector3.ZERO
+var model: Node3D
+var bubble: MeshInstance3D
+var bubble_mat: StandardMaterial3D
+var _meshes: Array = []
+var _flash: float = 0.0
+var _side: float = 1.0
+
+
+func setup(g) -> void:
+	game = g
+	model = F.player_ship()
+	add_child(model)
+	_meshes = F.collect_meshes(model)
+	shield = Run.max_shield
+	Fx.steam_trail(self, Vector3(-0.62, -0.08, 1.7))
+	Fx.steam_trail(self, Vector3(0.62, -0.08, 1.7))
+
+	bubble_mat = StandardMaterial3D.new()
+	bubble_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bubble_mat.albedo_color = Color(0.4, 0.9, 1.0, 0.0)
+	bubble_mat.emission_enabled = true
+	bubble_mat.emission = Color(0.3, 0.85, 1.0)
+	bubble_mat.emission_energy_multiplier = 1.2
+	bubble_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	bubble = MeshInstance3D.new()
+	bubble.mesh = F.sphere()
+	bubble.material_override = bubble_mat
+	bubble.scale = Vector3(4.6, 2.0, 4.6)
+	bubble.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(bubble)
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and event.relative.length() > 1.5:
+		mouse_mode = true
+
+
+func tick(delta: float) -> void:
+	if not alive:
+		return
+	invuln = maxf(0.0, invuln - delta)
+
+	# --- movement
+	var mv := Vector2.ZERO
+	if Run.autoplay:
+		mv = _bot()
+	else:
+		mv = Input.get_vector("move_left", "move_right", "move_up", "move_down")
+		if mv.length() > 0.1:
+			mouse_mode = false
+	var want := Vector3(mv.x, 0, mv.y) * Run.speed
+	if mouse_mode and not Run.autoplay:
+		var to: Vector3 = game.mouse_world() - position
+		to.y = 0.0
+		want = (to * 14.0).limit_length(Run.speed * 1.7)
+	vel = vel.lerp(want, 1.0 - exp(-16.0 * delta))
+	position += vel * delta
+	position.z = clampf(position.z, game.top_z + 2.0, game.bottom_z - 1.8)
+	var lim: float = game.half_w_at(position.z) - 1.8
+	position.x = clampf(position.x, -lim, lim)
+	model.rotation.z = lerpf(model.rotation.z, clampf(-vel.x * 0.035, -0.6, 0.6), 1.0 - exp(-10.0 * delta))
+
+	# --- shield
+	shield_delay -= delta
+	if shield_delay <= 0.0 and shield < Run.max_shield:
+		shield = minf(Run.max_shield, shield + Run.shield_regen * delta)
+	bubble.visible = bubble_mat.albedo_color.a > 0.01
+	bubble_mat.albedo_color.a = move_toward(bubble_mat.albedo_color.a, 0.0, delta * 1.4)
+
+	if _flash > 0.0:
+		_flash -= delta
+		if _flash <= 0.0:
+			for m in _meshes:
+				m.material_overlay = null
+
+	# --- weapons
+	var firing: bool = Run.autoplay or Input.is_action_pressed("fire")
+	for id in Run.weapons:
+		cds[id] = float(cds.get(id, 0.0)) - delta
+		if firing and float(cds[id]) <= 0.0 and game.can_fire:
+			cds[id] = _fire(id, int(Run.weapons[id])) / Run.fire_rate_mult
+	if (Input.is_action_just_pressed("bomb") or (Run.autoplay and game.bullets.enemy_bullets.size() > 45)) and game.can_fire:
+		_bomb()
+
+
+## Fires one volley; returns the weapon's cooldown.
+func _fire(id: String, lvl: int) -> float:
+	var p := position
+	var dm: float = Run.damage_mult
+	var bl = game.bullets
+	match id:
+		"rivet":
+			var xs: Array = [-0.45, 0.45]
+			if lvl == 3:
+				xs = [-0.5, 0.0, 0.5]
+			elif lvl >= 4:
+				xs = [-0.9, -0.35, 0.35, 0.9]
+			var dmg: float = [4.0, 5.0, 5.0, 5.0, 7.0][lvl - 1]
+			for x: float in xs:
+				bl.player_shot("rivet", p + Vector3(x, 0, -1.4), Vector3(0, 0, -36.0), dmg * dm)
+			Sfx.play("shoot", -14.0, 0.06, 0.05)
+			return 0.16
+		"scatter":
+			var n: int = 5 + 2 * lvl
+			for i in n:
+				var a: float = -PI * 0.5 + randf_range(-0.42, 0.42)
+				bl.player_shot("shrapnel", p + Vector3(0, 0, -1.5), Vector3(cos(a), 0, sin(a)) * randf_range(20.0, 26.0), (3.0 + 0.6 * lvl) * dm, {"life": 0.55})
+			Sfx.play("scatter", -10.0)
+			return 0.55
+		"tesla":
+			var from := p + Vector3(0, 0.2, -1.0)
+			var hit_ids: Array = []
+			var dmg2: float = (9.0 + 5.0 * lvl) * dm
+			var reach: float = 17.0
+			for jump in lvl + 1:
+				var best = null
+				var best_d: float = reach * reach
+				for e in game.targets:
+					if not e.alive or hit_ids.has(e.get_instance_id()):
+						continue
+					var ep: Vector3 = e.global_position
+					if ep.z < game.top_z - 1.0:
+						continue
+					var dd: float = Vector2(ep.x - from.x, ep.z - from.z).length_squared()
+					if dd < best_d:
+						best_d = dd
+						best = e
+				if best == null:
+					break
+				var tp: Vector3 = best.global_position
+				tp.y = 0.2
+				game.fx.lightning(from, tp)
+				hit_ids.append(best.get_instance_id())
+				best.take_damage(dmg2)
+				from = tp
+				dmg2 *= 0.7
+				reach = 8.0
+			if not hit_ids.is_empty():
+				Sfx.play("zap", -9.0)
+				return 0.5
+			return 0.1
+		"seeker":
+			var count: int = [1, 2, 2, 3][lvl - 1]
+			for i in count:
+				_side = -_side
+				var sx: float = _side * (0.9 + 0.5 * (i >> 1))
+				bl.player_shot("rocket", p + Vector3(sx, 0, 0.2), Vector3(_side * 6.0, 0, -12.0), (11.0 + 3.0 * lvl) * dm, {"homing": 5.0, "life": 3.0})
+			Sfx.play("rocket", -12.0)
+			return 0.9
+		"vents":
+			for s: float in [-1.0, 1.0]:
+				bl.player_shot("steam", p + Vector3(s * 1.2, 0, 0.3), Vector3(s * 18.0, 0, -2.0), (5.0 + 2.0 * lvl) * dm, {"life": 0.35 + 0.12 * lvl, "pierce": 2})
+			return 0.3
+		"lance":
+			var xs2: Array = [0.0] if lvl < 3 else [-0.6, 0.6]
+			for x: float in xs2:
+				bl.player_shot("lance", p + Vector3(x, 0, -2.0), Vector3(0, 0, -46.0), (13.0 + 6.0 * lvl) * dm, {"pierce": 99})
+			Sfx.play("lance", -10.0)
+			return 0.8
+	return 0.5
+
+
+func _bomb() -> void:
+	if Run.bombs <= 0:
+		return
+	Run.bombs -= 1
+	invuln = 1.5
+	game.fx.shockwave(position)
+	game.add_shake(1.2)
+	Sfx.play("bomb", -3.0)
+	for e in game.targets.duplicate():
+		if e.alive and e.global_position.z > game.top_z - 2.0:
+			e.take_damage(150.0 if e.is_boss else 70.0)
+	game.bullets.clear_enemy_bullets()
+
+
+func hit(dmg: float) -> void:
+	if not alive or invuln > 0.0 or Run.god:
+		return
+	shield_delay = 3.2
+	if shield > 0.0:
+		var absorbed: float = minf(shield, dmg)
+		shield -= absorbed
+		dmg -= absorbed
+		bubble_mat.albedo_color.a = 0.4
+		Sfx.play("shield", -8.0)
+	if dmg > 0.5:
+		Run.hull -= dmg
+		invuln = 0.4
+		_flash = 0.1
+		for m in _meshes:
+			m.material_overlay = M.flash()
+		game.add_shake(0.5)
+		game.hud.damage_flash()
+		Sfx.play("hurt", -5.0)
+		if Run.hull <= 0.0:
+			Run.hull = 0.0
+			alive = false
+			visible = false
+			game.on_player_killed()
+
+
+## Crude test pilot used by --autoplay.
+func _bot() -> Vector2:
+	var tx: float = 0.0
+	var best_d: float = 1e9
+	for e in game.targets:
+		if not e.alive:
+			continue
+		var ep: Vector3 = e.global_position
+		if ep.z < game.top_z or ep.z > position.z:
+			continue
+		var d: float = absf(ep.x - position.x) + (position.z - ep.z) * 0.3
+		if d < best_d:
+			best_d = d
+			tx = ep.x
+	var mx: float = clampf((tx - position.x) * 0.6, -1.0, 1.0)
+	for b in game.bullets.enemy_bullets:
+		var bp: Vector3 = b.node.position
+		var dz: float = bp.z - position.z
+		var dx: float = bp.x - position.x
+		if dz < 0.5 and dz > -6.0 and absf(dx) < 1.7:
+			mx = -1.0 if dx > 0.0 else 1.0
+			break
+	var my: float = clampf((game.bottom_z - 4.5 - position.z) * 0.5, -1.0, 1.0)
+	return Vector2(mx, my)

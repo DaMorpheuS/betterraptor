@@ -1,0 +1,230 @@
+extends Node
+## Autoload "Run": everything that persists across sectors within one run,
+## plus the saved record and debug flags.
+
+const W = preload("res://scripts/weapons.gd")
+const LevelGen = preload("res://scripts/level_gen.gd")
+
+const MAX_SECTORS := 6
+const SAVE_PATH := "user://record.cfg"
+
+var seed_value: int = 0
+var rng := RandomNumberGenerator.new()
+var biome_order: Array = []
+var sector: int = 0
+var cogs: int = 0
+var score: int = 0
+var kills: int = 0
+var max_hull: float = 100.0
+var hull: float = 100.0
+var max_shield: float = 50.0
+var shield_regen: float = 5.0
+var speed: float = 16.0
+var fire_rate_mult: float = 1.0
+var damage_mult: float = 1.0
+var cog_mult: float = 1.0
+var magnet: float = 4.5
+var bombs: int = 2
+var weapons: Dictionary = {}
+var passives: Dictionary = {}
+var reroll_cost: int = 15
+
+var best_sector: int = 0
+var best_score: int = 0
+
+# Debug / test flags, set with: godot --path . -- --autoplay --god --fast=4 ...
+var autoplay: bool = false
+var god: bool = false
+var start_sector: int = 0
+var start_screen: String = ""
+var forced_seed: int = 0
+var shot_prefix: String = ""
+var shot_times: Array = []
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_setup_input()
+	_load_record()
+	for a in OS.get_cmdline_user_args():
+		if a == "--autoplay":
+			autoplay = true
+		elif a == "--god":
+			god = true
+		elif a.begins_with("--fast="):
+			Engine.time_scale = float(a.get_slice("=", 1))
+		elif a.begins_with("--sector="):
+			start_sector = int(a.get_slice("=", 1))
+		elif a.begins_with("--start="):
+			start_screen = a.get_slice("=", 1)
+		elif a.begins_with("--seed="):
+			forced_seed = int(a.get_slice("=", 1))
+		elif a.begins_with("--shot="):
+			shot_prefix = a.get_slice("=", 1)
+		elif a.begins_with("--shot-at="):
+			for s in a.get_slice("=", 1).split(","):
+				shot_times.append(float(s))
+
+
+func new_run() -> void:
+	seed_value = forced_seed if forced_seed != 0 else int(randi())
+	rng.seed = seed_value
+	sector = start_sector
+	cogs = 0
+	score = 0
+	kills = 0
+	max_hull = 100.0
+	hull = 100.0
+	max_shield = 50.0
+	shield_regen = 5.0
+	speed = 16.0
+	fire_rate_mult = 1.0
+	damage_mult = 1.0
+	cog_mult = 1.0
+	magnet = 4.5
+	bombs = 2
+	weapons = {"rivet": 1}
+	passives = {}
+	reroll_cost = 15
+	# Shuffle the biome order from the run seed so no two sectors in a row match.
+	biome_order = LevelGen.BIOMES.keys()
+	for i in range(biome_order.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var tmp = biome_order[i]
+		biome_order[i] = biome_order[j]
+		biome_order[j] = tmp
+
+
+func biome_for(s: int) -> String:
+	return biome_order[s % biome_order.size()]
+
+
+func sector_rng() -> RandomNumberGenerator:
+	var r := RandomNumberGenerator.new()
+	r.seed = hash([seed_value, sector])
+	return r
+
+
+func level_of(id: String) -> int:
+	if W.is_weapon(id):
+		return int(weapons.get(id, 0))
+	return int(passives.get(id, 0))
+
+
+func price(id: String) -> int:
+	var base: float = float(W.info(id)["cost"])
+	var lvl := level_of(id)
+	if id == "bomb":
+		lvl = 0
+	var p := base * (1.0 + 0.55 * lvl) * (1.0 + 0.08 * sector)
+	return int(round(p / 5.0)) * 5
+
+
+func buy(id: String) -> bool:
+	var p := price(id)
+	if cogs < p:
+		return false
+	cogs -= p
+	if W.is_weapon(id):
+		weapons[id] = level_of(id) + 1
+		return true
+	passives[id] = level_of(id) + 1
+	match id:
+		"plating":
+			max_hull += 25.0
+			hull = minf(max_hull, hull + 25.0)
+		"capacitor":
+			max_shield += 20.0
+		"coil":
+			shield_regen *= 1.4
+		"turbine":
+			speed *= 1.1
+		"governor":
+			fire_rate_mult *= 1.12
+		"powder":
+			damage_mult *= 1.15
+		"magnet":
+			magnet += 3.5
+		"ledger":
+			cog_mult += 0.2
+		"bomb":
+			bombs += 1
+	return true
+
+
+func add_cogs(n: int) -> void:
+	cogs += n
+
+
+func finish_run(sectors_cleared: int) -> void:
+	if autoplay or god:
+		return
+	if sectors_cleared > best_sector:
+		best_sector = sectors_cleared
+	if score > best_score:
+		best_score = score
+	var cf := ConfigFile.new()
+	cf.set_value("record", "best_sector", best_sector)
+	cf.set_value("record", "best_score", best_score)
+	cf.save(SAVE_PATH)
+
+
+func _load_record() -> void:
+	var cf := ConfigFile.new()
+	if cf.load(SAVE_PATH) == OK:
+		best_sector = int(cf.get_value("record", "best_sector", 0))
+		best_score = int(cf.get_value("record", "best_score", 0))
+
+
+func _setup_input() -> void:
+	_key_action("move_left", [KEY_A, KEY_LEFT])
+	_key_action("move_right", [KEY_D, KEY_RIGHT])
+	_key_action("move_up", [KEY_W, KEY_UP])
+	_key_action("move_down", [KEY_S, KEY_DOWN])
+	_key_action("fire", [KEY_SPACE, KEY_Z])
+	_key_action("bomb", [KEY_SHIFT, KEY_X, KEY_B])
+	_key_action("pause", [KEY_ESCAPE, KEY_P])
+	_mouse_action("fire", MOUSE_BUTTON_LEFT)
+	_mouse_action("bomb", MOUSE_BUTTON_RIGHT)
+	_pad_axis("move_left", JOY_AXIS_LEFT_X, -1.0)
+	_pad_axis("move_right", JOY_AXIS_LEFT_X, 1.0)
+	_pad_axis("move_up", JOY_AXIS_LEFT_Y, -1.0)
+	_pad_axis("move_down", JOY_AXIS_LEFT_Y, 1.0)
+	_pad_button("fire", JOY_BUTTON_A)
+	_pad_button("bomb", JOY_BUTTON_B)
+	_pad_button("pause", JOY_BUTTON_START)
+
+
+func _ensure(action: String) -> void:
+	if not InputMap.has_action(action):
+		InputMap.add_action(action, 0.3)
+
+
+func _key_action(action: String, keys: Array) -> void:
+	_ensure(action)
+	for k in keys:
+		var ev := InputEventKey.new()
+		ev.physical_keycode = k
+		InputMap.action_add_event(action, ev)
+
+
+func _mouse_action(action: String, button: int) -> void:
+	_ensure(action)
+	var ev := InputEventMouseButton.new()
+	ev.button_index = button
+	InputMap.action_add_event(action, ev)
+
+
+func _pad_axis(action: String, axis: int, value: float) -> void:
+	_ensure(action)
+	var ev := InputEventJoypadMotion.new()
+	ev.axis = axis
+	ev.axis_value = value
+	InputMap.action_add_event(action, ev)
+
+
+func _pad_button(action: String, button: int) -> void:
+	_ensure(action)
+	var ev := InputEventJoypadButton.new()
+	ev.button_index = button
+	InputMap.action_add_event(action, ev)
