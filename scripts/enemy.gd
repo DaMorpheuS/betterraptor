@@ -27,6 +27,7 @@ var speed: float = 6.0
 var alive: bool = true
 var is_boss: bool = false
 var is_part: bool = false
+var is_ground: bool = false
 var t: float = 0.0
 var state: int = 0
 var base_x: float = 0.0
@@ -64,6 +65,13 @@ func setup(g, k: String, pos: Vector3, opts: Dictionary = {}) -> void:
 	_meshes = F.collect_meshes(model)
 	if k == "sweeper":
 		rotation.y = PI * 0.5 * dir
+
+
+## Shove from the separation pass. Moves the flight path along with the ship,
+## so kinds that weave around base_x do not snap back.
+func nudge(v: Vector3) -> void:
+	position += v
+	base_x += v.x
 
 
 func hit_test(p: Vector3, r: float) -> bool:

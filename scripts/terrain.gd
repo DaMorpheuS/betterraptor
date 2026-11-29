@@ -24,6 +24,8 @@ var chunks: Array = []
 var next_idx: int = 0
 var ground_mat: StandardMaterial3D
 var clouds: Array = []
+## Set by the game before setup(); without it no ground targets are placed.
+var game = null
 
 
 func setup(b: Dictionary, s: int, zb: float) -> void:
@@ -135,10 +137,16 @@ func _add_chunk() -> void:
 	mi.mesh = st.commit()
 	mi.material_override = ground_mat
 	node.add_child(mi)
-	_add_props(node, idx)
+	var plan := _plan_ground(idx)
+	_add_props(node, idx, plan)
 	add_child(node)
 	chunks.append({"node": node, "idx": idx})
 	_place(chunks[-1])
+	for g in plan:
+		var anchor := Node3D.new()
+		anchor.position = g["pos"]
+		node.add_child(anchor)
+		game.spawn_ground(g["kind"], anchor, idx, g["rng"])
 
 
 func _place(ch: Dictionary) -> void:
@@ -146,7 +154,66 @@ func _place(ch: Dictionary) -> void:
 	node.position.z = z_bottom + scroll - float(ch["idx"]) * CHUNK_L
 
 
-func _add_props(node: Node3D, idx: int) -> void:
+## Height fraction at a chunk-local spot.
+func _h_local(idx: int, x: float, zl: float) -> float:
+	return _h01(x, idx * CHUNK_L - zl)
+
+
+func is_water(idx: int, x: float, zl: float) -> bool:
+	return water > 0.0 and _h_local(idx, x, zl) < water + 0.02
+
+
+func y_at(idx: int, x: float, zl: float) -> float:
+	return _height(_h_local(idx, x, zl))
+
+
+## Decides which ground targets a chunk gets and where. Seeded per chunk, so a
+## run seed gives the same layout. Nothing is placed on the first chunk (it is
+## already under the player) or once the waves are over.
+func _plan_ground(idx: int) -> Array:
+	var plan: Array = []
+	if game == null or idx < 1 or game.state != "waves":
+		return plan
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([seed_v, idx, 31])
+	var depth: int = game.depth
+	var want: Array = []
+	for i in rng.randi_range(1, 2):
+		want.append("depot")
+	for i in mini(2, rng.randi_range(0, 1) + (depth >> 1)):
+		want.append("flak")
+	if depth >= 1:
+		for i in rng.randi_range(0, 1 + (1 if depth >= 3 else 0)):
+			want.append("crawler")
+	if water > 0.0:
+		for i in rng.randi_range(1, 2):
+			want.append("gunboat")
+	for kind: String in want:
+		var afloat: bool = kind == "gunboat"
+		for attempt in 14:
+			var x: float = rng.randf_range(-19.0, 19.0)
+			var zl: float = rng.randf_range(-CHUNK_L + 4.0, -4.0)
+			var h: float = _h_local(idx, x, zl)
+			if afloat != (water > 0.0 and h < water - 0.05):
+				continue
+			# A boat needs open water to either side, not a puddle.
+			if afloat and not (is_water(idx, x - 5.0, zl) and is_water(idx, x + 5.0, zl)):
+				continue
+			if not afloat and h < water + 0.06:
+				continue
+			var pos := Vector3(x, _height(h), zl)
+			var clear := true
+			for g in plan:
+				if (g["pos"] as Vector3).distance_to(pos) < 7.5:
+					clear = false
+					break
+			if clear:
+				plan.append({"kind": kind, "pos": pos, "rng": rng})
+				break
+	return plan
+
+
+func _add_props(node: Node3D, idx: int, plan: Array = []) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([seed_v, idx, 9])
 	var style: String = biome["props"]
@@ -162,6 +229,14 @@ func _add_props(node: Node3D, idx: int) -> void:
 		if h < water + 0.04:
 			continue
 		var y: float = _height(h)
+		var taken := false
+		for g in plan:
+			var gp: Vector3 = g["pos"]
+			if Vector2(gp.x - x, gp.z - zl).length() < 5.0:
+				taken = true
+				break
+		if taken:
+			continue
 		var roll: float = rng.randf()
 		match style:
 			"city":

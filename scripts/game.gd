@@ -14,6 +14,7 @@ const Fx = preload("res://scripts/fx.gd")
 const Player = preload("res://scripts/player.gd")
 const Enemy = preload("res://scripts/enemy.gd")
 const Boss = preload("res://scripts/boss.gd")
+const Ground = preload("res://scripts/ground.gd")
 const Hud = preload("res://scripts/hud.gd")
 const Spinner = preload("res://scripts/spinner.gd")
 
@@ -71,6 +72,7 @@ func _ready() -> void:
 	_build_world(biome)
 
 	terrain = Terrain.new()
+	terrain.game = self
 	add_child(terrain)
 	var ground_bottom := _ray_to_plane(Vector2(0.5, 1.0), Terrain.BASE_Y)
 	terrain.setup(biome, int(lrng.randi()), ground_bottom.z + 8.0)
@@ -160,6 +162,21 @@ func mouse_world() -> Vector3:
 	return _ray_to_plane(get_viewport().get_mouse_position() / size)
 
 
+## Where a point below the play plane appears on it, seen from the camera.
+## Ground targets are hit at this spot, so what you see is what you can shoot.
+func to_plane(world: Vector3) -> Vector3:
+	var o: Vector3 = cam_base.origin
+	var p: Vector3 = o + (world - o) * plane_scale(world.y)
+	p.y = 0.0
+	return p
+
+
+## How much smaller something at height y looks than the same thing at y = 0.
+func plane_scale(y: float) -> float:
+	var oy: float = cam_base.origin.y
+	return oy / (oy - y)
+
+
 func add_shake(amount: float) -> void:
 	shake = minf(1.5, shake + amount)
 
@@ -172,6 +189,23 @@ func spawn_enemy(kind: String, pos: Vector3, opts: Dictionary = {}):
 	e.setup(self, kind, pos, opts)
 	targets.append(e)
 	return e
+
+
+## A target on the terrain. `anchor` is its node on a terrain chunk.
+func spawn_ground(kind: String, anchor: Node3D, idx: int, grng: RandomNumberGenerator):
+	var g := Ground.new()
+	add_child(g)
+	g.setup(self, kind, anchor, terrain, idx, grng)
+	targets.append(g)
+	return g
+
+
+func _air_targets() -> int:
+	var n := 0
+	for e in targets:
+		if is_instance_valid(e) and e.alive and not e.is_ground:
+			n += 1
+	return n
 
 
 func despawn(e) -> void:
@@ -195,6 +229,30 @@ func _spawn_boss() -> void:
 	boss.setup(self, Run.sector_rng(), depth)
 	targets.append(boss)
 	hud.show_boss(boss.boss_name)
+
+
+## Flying enemies that overlap push each other apart, so they slide around
+## one another instead of flying through. The push is rate-limited to stay soft.
+func _separate(delta: float) -> void:
+	var fl: Array = []
+	for e in targets:
+		if is_instance_valid(e) and e.alive and not e.is_boss and not e.is_part and not e.is_ground:
+			fl.append(e)
+	var max_push: float = 7.0 * delta
+	for i in fl.size():
+		var a = fl[i]
+		for j in range(i + 1, fl.size()):
+			var b = fl[j]
+			var d: Vector3 = b.position - a.position
+			d.y = 0.0
+			var min_d: float = (float(a.radius) + float(b.radius)) * 0.95
+			var dist: float = d.length()
+			if dist >= min_d:
+				continue
+			var dir: Vector3 = d / dist if dist > 0.01 else Vector3(1, 0, 0)
+			var push: float = minf((min_d - dist) * 0.5, max_push)
+			a.nudge(-dir * push)
+			b.nudge(dir * push)
 
 
 # ---------------------------------------------------------------- pickups
@@ -290,6 +348,26 @@ func on_enemy_killed(e) -> void:
 	e.queue_free()
 
 
+func on_ground_killed(g) -> void:
+	Run.kills += 1
+	Run.score += g.value * 10
+	var pos: Vector3 = g.position
+	# The blast happens down on the ground, so make it bigger to read from above.
+	var at: Vector3 = g.anchor.global_position + Vector3(0, 1.0, 0) if is_instance_valid(g.anchor) else pos
+	fx.explosion(at, clampf(g.radius * 1.5, 1.2, 3.2))
+	Sfx.play("explode", -7.0, 0.2, 0.03)
+	add_shake(0.12 * g.radius)
+	_drop_cogs(pos, g.value)
+	if g.kind == "depot":
+		var roll := rng.randf()
+		if roll < 0.1:
+			_spawn_pickup(pos, "bomb", 0)
+		elif roll < 0.2:
+			_spawn_pickup(pos, "repair", 0)
+	g.wreck()
+	g.queue_free()
+
+
 func on_boss_killed(b) -> void:
 	Run.kills += 1
 	Run.score += b.value * 20
@@ -308,6 +386,7 @@ func on_boss_killed(b) -> void:
 	hud.banner("SECTOR CLEARED", "Salvage bonus  +%d cogs" % _bonus(), 3.0)
 	Run.add_cogs(_bonus())
 	magnet_all = true
+	Sfx.music("", 2.0)
 	state = "cleared"
 	state_t = 0.0
 
@@ -322,6 +401,7 @@ func on_player_killed() -> void:
 	add_shake(1.5)
 	Sfx.play("boom", 0.0)
 	hud.banner("SHIP LOST", "", 3.0)
+	Sfx.music("", 1.5)
 	state = "dead"
 	state_t = 0.0
 
@@ -339,11 +419,12 @@ func _process(delta: float) -> void:
 			while ev_i < events.size() and float(events[ev_i]["t"]) <= time:
 				_spawn_event(events[ev_i])
 				ev_i += 1
-			if ev_i >= events.size() and (targets.is_empty() or time > float(level["duration"]) + 14.0):
+			if ev_i >= events.size() and (_air_targets() == 0 or time > float(level["duration"]) + 14.0):
 				state = "warning"
 				state_t = 0.0
 				hud.banner("WARNING", "Something enormous approaches", 2.4)
 				Sfx.play("alarm", -4.0)
+				Sfx.music("boss", 2.0)
 		"warning":
 			if state_t > 3.0:
 				_spawn_boss()
@@ -366,13 +447,14 @@ func _process(delta: float) -> void:
 			e.tick(delta)
 	if boss != null and is_instance_valid(boss):
 		boss.tick(delta)
+	_separate(delta)
 	bullets.tick(delta)
 	_tick_pickups(delta)
 
 	# Ramming.
 	if player.alive:
 		for e in targets:
-			if is_instance_valid(e) and e.alive and e.hit_test(player.position, player.radius):
+			if is_instance_valid(e) and e.alive and not e.is_ground and e.hit_test(player.position, player.radius):
 				player.hit(e.ram)
 				if not e.is_boss and not e.is_part:
 					e.take_damage(9999.0)

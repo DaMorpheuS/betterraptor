@@ -1,13 +1,26 @@
 extends Node
-## Autoload "Sfx": every sound effect is synthesised at startup, no audio files.
+## Autoload "Sfx": sound effects are synthesised at startup; voice lines are
+## recorded clips in `sounds/`.
 
 const RATE := 22050
+const MUSIC_DIR := "res://music"
+const MUSIC_DB := -5.0
+const SILENT_DB := -50.0
+const VOICE := {
+	"title": preload("res://sounds/better_raptor.wav"),
+}
 
 var _streams: Dictionary = {}
 var _players: Array = []
 var _next: int = 0
 var _last: Dictionary = {}
 var _lp: float = 0.0
+var _voice: AudioStreamPlayer
+## Track lists by kind ("menu", "shop", "level", "boss"): one folder each in `music/`.
+var _tracks: Dictionary = {}
+var _last_track: Dictionary = {}
+var _music_kind: String = ""
+var _music: AudioStreamPlayer
 
 
 func _ready() -> void:
@@ -16,6 +29,9 @@ func _ready() -> void:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
 		_players.append(p)
+	_voice = AudioStreamPlayer.new()
+	add_child(_voice)
+	_find_music()
 	_build()
 
 
@@ -32,6 +48,63 @@ func play(id: String, vol_db: float = -6.0, pitch_var: float = 0.08, min_gap: fl
 	p.volume_db = vol_db
 	p.pitch_scale = 1.0 + randf_range(-pitch_var, pitch_var)
 	p.play()
+
+
+## Plays a recorded voice line from `sounds/`. One line at a time.
+func say(id: String, vol_db: float = -2.0) -> void:
+	if Run.autoplay or not VOICE.has(id):
+		return
+	_voice.stream = VOICE[id]
+	_voice.volume_db = vol_db
+	_voice.play()
+
+
+## Every folder in `music/` is a kind; every audio file in it is a candidate.
+func _find_music() -> void:
+	for kind in ResourceLoader.list_directory(MUSIC_DIR):
+		if not kind.ends_with("/"):
+			continue
+		var list: Array = []
+		for file in ResourceLoader.list_directory(MUSIC_DIR.path_join(kind)):
+			if file.get_extension() in ["mp3", "ogg", "wav"]:
+				list.append(MUSIC_DIR.path_join(kind).path_join(file))
+		list.sort()
+		_tracks[kind.trim_suffix("/")] = list
+
+
+## Crossfades to a random track of this kind; "" fades to silence. Asking for
+## the kind that is already playing changes nothing, so music carries on
+## between screens of the same kind.
+func music(kind: String, fade: float = 0.25) -> void:
+	if Run.autoplay or kind == _music_kind:
+		return
+	_music_kind = kind
+	if _music != null:
+		var old := _music
+		_music = null
+		var out := old.create_tween()
+		out.tween_property(old, "volume_db", SILENT_DB, fade)
+		out.tween_callback(old.queue_free)
+	var list: Array = _tracks.get(kind, [])
+	if list.is_empty():
+		return
+	var path: String = list.pick_random()
+	if list.size() > 1:
+		while path == _last_track.get(kind, ""):
+			path = list.pick_random()
+	_last_track[kind] = path
+	var stream: AudioStream = load(path)
+	if stream is AudioStreamMP3 or stream is AudioStreamOggVorbis:
+		stream.loop = true
+	elif stream is AudioStreamWAV:
+		stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	_music = AudioStreamPlayer.new()
+	_music.stream = stream
+	_music.volume_db = SILENT_DB
+	add_child(_music)
+	_music.play()
+	# Fading in on a decibel scale sounds late, so most of the rise comes early.
+	_music.create_tween().tween_property(_music, "volume_db", MUSIC_DB, fade).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
 
 
 func _make(id: String, dur: float, f: Callable) -> void:

@@ -213,7 +213,9 @@ func _show_title() -> void:
 	_show_hangar(true)
 	_mouse(false)
 	var lines: Array = ["A roguelike sky-shooter of steam and aether"]
-	var col := _menu_column("BRASS TEMPEST", 84, lines)
+	var col := _menu_column("BETTER RAPTOR", 84, lines)
+	Sfx.music("menu")
+	Sfx.say("title")
 	_spacer(col, 330)
 	_menu_button(col, "LAUNCH", _new_run, true)
 	_menu_button(col, "QUIT", func(): get_tree().quit())
@@ -234,6 +236,7 @@ func _new_run() -> void:
 
 func _start_sector() -> void:
 	state = S.PLAY
+	Sfx.music("level")
 	_set_screen(null)
 	_show_hangar(false)
 	_clear_game()
@@ -255,6 +258,7 @@ func _on_sector_cleared() -> void:
 
 func _show_shop() -> void:
 	state = S.SHOP
+	Sfx.music("shop")
 	_clear_game()
 	_show_hangar(true)
 	_mouse(false)
@@ -281,6 +285,7 @@ func _show_over(won: bool) -> void:
 		"Wrecks  %d" % Run.kills,
 		"Seed  %d" % Run.seed_value,
 	]
+	Sfx.music("menu")
 	var col := _menu_column("THE SKIES ARE YOURS" if won else "SHIP LOST", 64, lines)
 	_spacer(col, 30)
 	_menu_button(col, "NEW RUN", _new_run, true)

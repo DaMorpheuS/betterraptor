@@ -1,9 +1,11 @@
-# Brass Tempest
+# Better Raptor
 
 An original roguelike vertical shooter in Godot 4 (GDScript), steampunk sci-fi.
 Inspired by the genre of 1990s DOS shooters (cash for kills, shop between
-missions), but it must stay an original game: no names, ships, levels, art or
-music taken from an existing game.
+missions), but it must stay an original game: no ships, levels, art or music
+taken from an existing game. The title "Better Raptor" is a deliberate nod to
+the 1994 shooter Raptor and is the only borrowed name; reconsider it before
+any public release.
 
 ## Run and test
 
@@ -53,14 +55,14 @@ Build steps:
 
 1. Run the script-error check from "Run and test" first.
 2. `godot --headless --path . --import`
-3. `mkdir -p build/windows && godot --headless --path . --export-release "Windows Desktop" build/windows/BrassTempest.exe`
+3. `mkdir -p build/windows && godot --headless --path . --export-release "Windows Desktop" build/windows/BetterRaptor.exe`
    The exit code must be 0 and the output must have no `ERROR` lines.
-4. `cd build && rm -f BrassTempest-windows-test.zip && zip -j BrassTempest-windows-test.zip windows/*`
+4. `cd build && rm -f BetterRaptor-windows-test.zip && zip -j BetterRaptor-windows-test.zip windows/*`
 
 Notes:
 
 - For a tester who reports a crash, use `--export-debug` instead. It also
-  writes `BrassTempest.console.exe`, which shows the error output; ship
+  writes `BetterRaptor.console.exe`, which shows the error output; ship
   both files. Debug builds run slower, so do not use them to judge
   performance.
 - The exe is unsigned: Windows SmartScreen warns on first run ("More info",
@@ -69,8 +71,8 @@ Notes:
 - The export option `shader_baker/enabled` has no effect: materials are
   built in code, so the baker finds nothing. Shader compile freezes are
   handled at runtime by `scripts/warmup.gd` instead. Anything new that can
-  appear in a sector (enemy kind, bullet look, pickup, effect with its own
-  material) must be reachable from `_build_sector()` there, or it will
+  appear in a sector (enemy kind, ground target, bullet look, pickup, effect
+  with its own material) must be reachable from `_build_sector()` there, or it will
   freeze the game the first time it shows up.
 
 ## Design
@@ -78,12 +80,38 @@ Notes:
 - Gameplay is 2D on the y = 0 plane, rendered in real 3D. -Z is up the screen.
   Fixed tilted perspective camera; play bounds are derived from it in
   `game.gd` (`top_z`, `bottom_z`, `half_w_at(z)`).
-- No asset files. Ships, terrain, effects and UI are built in code from
-  primitive meshes; sound effects are synthesised at startup. No music yet.
+- So far ships, terrain, effects and UI are built in code from primitive
+  meshes, and sound effects are synthesised at startup. That is how the first
+  version was made, not a rule: asset files are fine.
+- Music: `Sfx.music(kind)` crossfades to a random track from `music/<kind>/`
+  ("menu", "shop", "level", "boss"); `Sfx.music("")` fades to silence. Menu
+  plays on the title and game-over screens, shop in the drydock, a level
+  track from sector launch, a boss track from the boss warning, then silence
+  when the sector ends. The pick is not tied to the run seed. Silent in
+  autoplay runs.
+- Adding a track: `tools/prep_music.sh <file> <kind>`, then the import. The
+  script trims silence from both ends, including a stray sound followed by
+  a long silence at the start (one supplied file had 22 s of that), sets every track to the same loudness and writes Ogg Vorbis, which
+  loops without the gap mp3 has. Originals are kept in `music_src/`, which is
+  not in git or in the build. The tracks' origin and licence are not recorded
+  here; settle that before any public release.
+- The title screen says the game's name: `Sfx.say("title")` plays
+  `sounds/better_raptor.wav` (not in autoplay runs). The clip was generated
+  with Piper, voice `en_US-joe-medium` (CC0), length scale 1.6, then pitched
+  down 14% with a short echo in ffmpeg. New voice lines go in `sounds/` and
+  in the `VOICE` table in `sfx.gd`.
 - No physics engine. Collision is circle tests on the XZ plane (`hit_test`).
 - A run is 6 sectors (`Run.MAX_SECTORS`). Everything about a sector (biome,
   wave timeline, boss) comes from `Run.sector_rng()`, seeded by run seed and
   sector, so a seed reproduces a run. Hull carries over; shield resets.
+- Ground targets (`ground.gd`) stand on the terrain far below the play plane:
+  depots (do not shoot; drop cogs, sometimes a bomb or repair), flak guns,
+  crawler tanks (from sector 2) and gunboats (biomes with water). The terrain
+  places them per chunk from the sector seed. Each has a node on the play
+  plane at the spot where its model appears on screen (`game.to_plane()`), so
+  every weapon hits what the player sees. They cannot be rammed, do not hold
+  up the boss, and no new ones appear once the boss warning starts.
+- Flying enemies that overlap push each other apart (`game._separate()`).
 - Between sectors: the drydock shop with 4 random offers, repair and restock.
 - All owned weapons fire together while fire is held. Currency is "cogs".
 
@@ -92,14 +120,15 @@ Notes:
 | File | Role |
 |---|---|
 | `run_state.gd` | Autoload `Run`: run state, prices and buying, input map, record, debug flags |
-| `sfx.gd` | Autoload `Sfx`: synthesised sound effects |
+| `sfx.gd` | Autoload `Sfx`: synthesised sound effects, recorded voice lines, menu music |
 | `main.gd` | Screen flow: title, sector, shop, game over; hangar backdrop; screenshot hook |
 | `warmup.gd` | Startup loading screen that draws one of everything so shaders compile before play |
 | `game.gd` | One sector: world, camera, spawning, pickups, ramming, state machine up to the boss |
 | `level_gen.gd` | Biome table and wave timeline generation |
-| `terrain.gd` | Scrolling noise terrain chunks, props, water, clouds |
+| `terrain.gd` | Scrolling noise terrain chunks, props, water, clouds; places ground targets |
 | `player.gd` | Movement, weapons, shield, bomb, autoplay bot |
 | `enemy.gd` | Enemy stats and behaviours; also boss turrets (`is_part`) |
+| `ground.gd` | Ground targets: depot, flak gun, crawler tank, gunboat (`is_ground`) |
 | `boss.gd` | Procedural boss: hull style, turrets, attack patterns, movement, name |
 | `bullets.gd` | All projectiles and their collisions |
 | `fx.gd` | Explosions, sparks, lightning, shockwave, steam trails |
@@ -113,8 +142,9 @@ Conventions:
 - Scripts reference each other with `const X = preload(...)`, not `class_name`.
 - `game` references are untyped, so give explicit types to values read through
   them (`var p: Vector3 = game.player.position`); `:=` on those fails to parse.
-- Anything in `game.targets` must offer `alive`, `is_boss`, `is_part`, `ram`,
-  `radius`, `value`, `hit_test()`, `take_damage()`, `tick()`.
+- Anything in `game.targets` must offer `alive`, `is_boss`, `is_part`,
+  `is_ground`, `ram`, `radius`, `value`, `hit_test()`, `take_damage()`,
+  `tick()`. Its `global_position` must be its position on the play plane.
 - `game.gd` drives `tick(delta)` on player, enemies, boss and bullets in a
   fixed order; only spinners and particles use their own `_process`.
 - Colour language: player is brass and copper with cyan aether glow; enemies
@@ -130,6 +160,4 @@ Ideas not started, in no fixed order:
 
 - Route map between sectors with a choice of risks and rewards
 - Unlocks that persist between runs
-- Ground targets
-- Music
 - Proper modelled art (Blender) instead of primitives

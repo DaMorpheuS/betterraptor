@@ -9,6 +9,7 @@ signal finished
 const Game = preload("res://scripts/game.gd")
 const Enemy = preload("res://scripts/enemy.gd")
 const Bullets = preload("res://scripts/bullets.gd")
+const Ground = preload("res://scripts/ground.gd")
 const M = preload("res://scripts/mats.gd")
 const UI = preload("res://scripts/ui.gd")
 
@@ -73,6 +74,15 @@ func _build_sector() -> Node3D:
 
 	game._spawn_boss()
 	game.boss.position = Vector3(0, 0, game.top_z + 6.5)
+
+	# Ground targets, lifted clear of the terrain so each one is in view.
+	var grng := RandomNumberGenerator.new()
+	var gkinds: Array = Ground.STATS.keys()
+	for i in gkinds.size():
+		var anchor := Node3D.new()
+		anchor.position = Vector3(lerpf(-11.0, 11.0, float(i) / maxf(1.0, gkinds.size() - 1.0)), -8.0, -8.0)
+		game.terrain.add_child(anchor)
+		game.spawn_ground(gkinds[i], anchor, 0, grng)
 
 	var looks: Array = Bullets.LOOK.keys()
 	for i in looks.size():

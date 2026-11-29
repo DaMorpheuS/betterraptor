@@ -21,6 +21,7 @@ var ram: float = 35.0
 var alive: bool = true
 var is_boss: bool = true
 var is_part: bool = false
+var is_ground: bool = false
 
 var boss_name: String = ""
 var circles: Array = []
@@ -40,6 +41,7 @@ var enraged: bool = false
 var queue: Array = []
 var target_x: float = 0.0
 var move_t: float = 0.0
+var move_phase: float = 0.0
 var die_t: float = 0.0
 var boom_cd: float = 0.0
 var depth: int = 0
@@ -245,12 +247,14 @@ func tick(delta: float) -> void:
 func _move(delta: float) -> void:
 	var amp: float = maxf(2.0, game.half_w_top - half_span - 1.0)
 	var k: float = 1.3 if enraged else 1.0
+	# Accumulated, so enraging changes the pace without jumping along the path.
+	move_phase += delta * k
 	match move_style:
 		0:
-			position.x = sin(t * 0.55 * k) * amp
+			position.x = sin(move_phase * 0.55) * amp
 		1:
-			position.x = sin(t * 0.6 * k) * amp
-			position.z = home_z + sin(t * 1.2 * k) * 2.0
+			position.x = sin(move_phase * 0.6) * amp
+			position.z = home_z + sin(move_phase * 1.2) * 2.0
 		_:
 			move_t -= delta
 			if move_t <= 0.0:

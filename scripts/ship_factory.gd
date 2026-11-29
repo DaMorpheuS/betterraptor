@@ -247,3 +247,89 @@ static func enemy_model(kind: String) -> Node3D:
 
 	r.rotation.y = PI
 	return r
+
+
+# ---------------------------------------------------------------- ground
+
+static func _head(parent: Node3D, pos: Vector3) -> Node3D:
+	var h := Node3D.new()
+	h.name = "head"
+	h.position = pos
+	parent.add_child(h)
+	return h
+
+
+## Big flat cog emblem: marks a building that pays out when destroyed.
+static func _cog_sign(parent: Node3D, pos: Vector3, size: float) -> void:
+	var gold := M.glow("cog", Color(1.0, 0.78, 0.3), 1.2)
+	part(parent, torus(), gold, pos, Vector3.ZERO, Vector3(size, size * 0.9, size))
+	for i in 4:
+		part(parent, box(), M.brass(), pos, Vector3(0, i * 45.0, 0), Vector3(size * 1.25, 0.14, 0.2))
+
+
+## Models for things on the terrain or water. Built standing on y = 0 and
+## facing +Z; a child named "head" is a turret the owner turns to aim.
+static func ground_model(kind: String, variant: int = 0) -> Node3D:
+	var r := Node3D.new()
+	var iron := M.iron()
+	var steel := M.steel()
+	var verd := M.verdigris()
+	var ember := M.ember()
+	var furnace := M.furnace()
+	var copper := M.copper()
+	var brass := M.brass()
+	var brick := M.metal("prop_brick", Color(0.3, 0.18, 0.14), 0.0, 0.9)
+	var slate := M.metal("prop_slate", Color(0.2, 0.2, 0.23), 0.1, 0.8)
+
+	match kind:
+		"depot":
+			if variant == 0:  # Warehouse with a boiler and chimney.
+				part(r, box(), brick, Vector3(0, 1.1, 0), Vector3.ZERO, Vector3(4.2, 2.2, 3.2))
+				part(r, box(), slate, Vector3(0, 2.35, 0), Vector3.ZERO, Vector3(4.6, 0.3, 3.6))
+				part(r, cyl(), brass, Vector3(2.9, 0.8, 0.6), Vector3.ZERO, Vector3(1.3, 1.6, 1.3))
+				part(r, sphere(), copper, Vector3(2.9, 1.6, 0.6), Vector3.ZERO, Vector3(1.3, 0.8, 1.3))
+				part(r, cyl(), brick, Vector3(-1.4, 1.9, -0.9), Vector3.ZERO, Vector3(0.7, 3.8, 0.7))
+				part(r, cyl(), furnace, Vector3(-1.4, 3.82, -0.9), Vector3.ZERO, Vector3(0.5, 0.06, 0.5))
+				_cog_sign(r, Vector3(0.5, 2.62, 0.2), 1.9)
+			else:  # Row of storage silos.
+				for x: float in [-1.7, 0.0, 1.7]:
+					part(r, cyl(), copper, Vector3(x, 1.3, 0), Vector3.ZERO, Vector3(1.5, 2.6, 1.5))
+					part(r, sphere(), brass, Vector3(x, 2.6, 0), Vector3.ZERO, Vector3(1.5, 0.9, 1.5))
+					part(r, torus(), iron, Vector3(x, 1.3, 0), Vector3.ZERO, Vector3(1.6, 1.0, 1.6))
+				part(r, box(), iron, Vector3(0, 0.5, 1.0), Vector3.ZERO, Vector3(4.8, 0.3, 0.3))
+				part(r, box(), brick, Vector3(0, 0.6, -1.5), Vector3.ZERO, Vector3(2.4, 1.2, 1.2))
+				_cog_sign(r, Vector3(0, 3.12, 0), 1.5)
+		"flak":
+			part(r, cyl(), iron, Vector3(0, 0.25, 0), Vector3.ZERO, Vector3(3.6, 0.5, 3.6))
+			part(r, torus(), verd, Vector3(0, 0.45, 0), Vector3.ZERO, Vector3(3.9, 1.6, 3.9))
+			var h := _head(r, Vector3(0, 0.8, 0))
+			part(h, sphere(), steel, Vector3.ZERO, Vector3.ZERO, Vector3(1.9, 1.4, 1.9))
+			for s: float in [-1.0, 1.0]:
+				cylz(h, iron, Vector3(s * 0.38, 0.3, 1.3), 0.14, 2.2)
+			part(h, sphere(), ember, Vector3(0, 0.75, -0.1), Vector3.ZERO, Vector3(0.6, 0.45, 0.6))
+		"crawler":
+			part(r, box(), iron, Vector3(0, 0.75, 0), Vector3.ZERO, Vector3(2.4, 0.8, 3.8))
+			for s: float in [-1.0, 1.0]:
+				part(r, box(), steel, Vector3(s * 1.5, 0.38, 0), Vector3.ZERO, Vector3(0.7, 0.76, 4.3))
+			part(r, box(), verd, Vector3(0, 1.0, 1.5), Vector3(-24, 0, 0), Vector3(2.2, 0.2, 1.1))
+			part(r, cyl(), iron, Vector3(0.6, 1.6, -1.4), Vector3.ZERO, Vector3(0.4, 1.1, 0.4))
+			part(r, cyl(), furnace, Vector3(0.6, 2.17, -1.4), Vector3.ZERO, Vector3(0.3, 0.06, 0.3))
+			var h2 := _head(r, Vector3(0, 1.35, 0.2))
+			part(h2, cyl(), verd, Vector3.ZERO, Vector3.ZERO, Vector3(1.6, 0.6, 1.6))
+			cylz(h2, steel, Vector3(0, 0.05, 1.5), 0.17, 2.2)
+			part(h2, sphere(), ember, Vector3(0, 0.35, -0.2), Vector3.ZERO, Vector3(0.5, 0.35, 0.5))
+		"gunboat":
+			# Hull half under the waterline, bow towards +Z.
+			part(r, capsule(), iron, Vector3(0, 0.15, 0), Vector3(90, 0, 0), Vector3(2.2, 3.2, 1.3))
+			part(r, box(), verd, Vector3(0, 0.78, 0), Vector3.ZERO, Vector3(1.5, 0.2, 4.2))
+			part(r, box(), steel, Vector3(0, 1.3, -1.0), Vector3.ZERO, Vector3(1.1, 0.9, 1.3))
+			part(r, cyl(), iron, Vector3(0, 2.2, -1.2), Vector3.ZERO, Vector3(0.5, 1.2, 0.5))
+			part(r, cyl(), furnace, Vector3(0, 2.82, -1.2), Vector3.ZERO, Vector3(0.38, 0.06, 0.38))
+			for s: float in [-1.0, 1.0]:
+				part(r, sphere(), ember, Vector3(s * 0.5, 0.95, -2.3), Vector3.ZERO, Vector3(0.3, 0.25, 0.3))
+			var h3 := _head(r, Vector3(0, 1.15, 1.2))
+			part(h3, sphere(), steel, Vector3.ZERO, Vector3.ZERO, Vector3(1.3, 0.9, 1.3))
+			for s: float in [-1.0, 1.0]:
+				cylz(h3, iron, Vector3(s * 0.28, 0.15, 1.0), 0.12, 1.7)
+			part(h3, sphere(), ember, Vector3(0, 0.5, -0.1), Vector3.ZERO, Vector3(0.45, 0.35, 0.45))
+	return r

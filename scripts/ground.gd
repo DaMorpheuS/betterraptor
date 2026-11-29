@@ -1,0 +1,205 @@
+extends Node3D
+## A target down on the terrain or water: depot, flak gun, crawler tank, gunboat.
+##
+## This node lives on the play plane, at the spot where the thing appears on
+## screen, so every weapon, homing and collision rule treats it like any other
+## target. The visible model hangs under `anchor`, a node on a terrain chunk
+## far below, and scrolls away with that chunk.
+
+const F = preload("res://scripts/ship_factory.gd")
+const M = preload("res://scripts/mats.gd")
+const Fx = preload("res://scripts/fx.gd")
+
+## "r" is the real radius down on the ground; it looks smaller from above.
+const STATS := {
+	"depot": {"hp": 34.0, "r": 3.0, "value": 40, "speed": 0.0},
+	"flak": {"hp": 24.0, "r": 2.2, "value": 14, "speed": 0.0},
+	"crawler": {"hp": 38.0, "r": 2.4, "value": 20, "speed": 2.2},
+	"gunboat": {"hp": 44.0, "r": 3.0, "value": 24, "speed": 2.8},
+}
+const X_LIMIT := 21.0
+
+var game
+var terrain
+var chunk_idx: int = 0
+var anchor: Node3D
+var kind: String = "depot"
+var hp: float = 1.0
+var max_hp: float = 1.0
+var radius: float = 1.0
+var ground_r: float = 1.0
+var value: int = 1
+var ram: float = 0.0
+var speed: float = 0.0
+var alive: bool = true
+var is_boss: bool = false
+var is_part: bool = false
+var is_ground: bool = true
+var t: float = 0.0
+var dir: float = 1.0
+var cd: float = 1.0
+var burst: int = 0
+var model: Node3D
+var head: Node3D
+var _meshes: Array = []
+var _flash: float = 0.0
+
+
+func setup(g, k: String, anchor_node: Node3D, terr, idx: int, rng: RandomNumberGenerator) -> void:
+	game = g
+	terrain = terr
+	chunk_idx = idx
+	anchor = anchor_node
+	kind = k
+	var s: Dictionary = STATS[k]
+	max_hp = float(s["hp"]) * (1.0 + 0.3 * g.depth)
+	hp = max_hp
+	ground_r = float(s["r"])
+	value = int(s["value"])
+	speed = float(s["speed"])
+	dir = 1.0 if rng.randf() < 0.5 else -1.0
+	cd = rng.randf_range(0.8, 2.4)
+	model = F.ground_model(k, rng.randi_range(0, 1))
+	anchor.add_child(model)
+	head = model.get_node_or_null("head")
+	_meshes = F.collect_meshes(model)
+	if speed > 0.0:
+		model.rotation.y = PI * 0.5 * dir
+	_follow()
+
+
+## Puts this node where the model appears on the play plane.
+func _follow() -> void:
+	var w: Vector3 = anchor.global_position
+	position = game.to_plane(w)
+	radius = ground_r * game.plane_scale(w.y)
+
+
+func hit_test(p: Vector3, r: float) -> bool:
+	var dx := p.x - position.x
+	var dz := p.z - position.z
+	var rr := radius + r
+	return dx * dx + dz * dz < rr * rr
+
+
+func take_damage(d: float) -> void:
+	if not alive:
+		return
+	hp -= d
+	_flash = 0.06
+	_set_overlay(M.flash())
+	if hp <= 0.0:
+		alive = false
+		game.on_ground_killed(self)
+
+
+func _set_overlay(mat: Material) -> void:
+	for m in _meshes:
+		if is_instance_valid(m):
+			m.material_overlay = mat
+
+
+func _can_shoot() -> bool:
+	return game.time > 3.0 and game.player.alive and position.z > game.top_z + 0.5 \
+		and position.z < game.bottom_z - 7.0 and absf(position.x) < game.half_w_at(position.z)
+
+
+func _aim() -> Vector3:
+	var d: Vector3 = game.player.position - position
+	d.y = 0.0
+	if d.length() < 0.01:
+		return Vector3(0, 0, 1)
+	return d.normalized()
+
+
+func tick(delta: float) -> void:
+	if not alive:
+		return
+	if not is_instance_valid(anchor):
+		# The terrain chunk scrolled away and was freed.
+		alive = false
+		queue_free()
+		return
+	t += delta
+	if _flash > 0.0:
+		_flash -= delta
+		if _flash <= 0.0:
+			_set_overlay(null)
+
+	if speed > 0.0:
+		_drive(delta)
+	_follow()
+	if position.z > game.bottom_z + 5.0:
+		alive = false
+		queue_free()
+		return
+
+	var a := _aim()
+	if head != null:
+		# The hull is turned sideways on movers, so aim the turret in world space.
+		head.global_rotation = Vector3(0, atan2(a.x, a.z), 0)
+	if kind == "depot":
+		return
+	cd -= delta
+	if cd > 0.0 or not _can_shoot():
+		return
+	var bs: float = game.bullet_speed_mult
+	var from := position + a * (radius + 0.3)
+	match kind:
+		"flak":
+			cd = 3.6
+			game.bullets.enemy_shot("orb", from, a * 7.5 * bs, 10.0)
+		"crawler":
+			if burst == 0:
+				burst = 2
+			burst -= 1
+			cd = 0.25 if burst > 0 else 4.2
+			game.bullets.enemy_shot("needle", from, a * 11.5 * bs, 10.0)
+		"gunboat":
+			cd = 4.4
+			var base: float = atan2(a.z, a.x)
+			for i in range(-1, 2):
+				var ang: float = base + i * 0.24
+				game.bullets.enemy_shot("orb", from, Vector3(cos(ang), 0, sin(ang)) * 7.0 * bs, 10.0)
+
+
+## Crawlers keep to dry land and gunboats to open water; both turn at the edge.
+func _drive(delta: float) -> void:
+	var p := anchor.position
+	var nx: float = p.x + dir * speed * delta
+	var probe: float = nx + dir * ground_r
+	var wet: bool = terrain.is_water(chunk_idx, probe, p.z)
+	var blocked: bool = absf(probe) > X_LIMIT or (wet if kind == "crawler" else not wet)
+	if blocked:
+		dir = -dir
+		model.rotation.y = PI * 0.5 * dir
+		return
+	p.x = nx
+	if kind == "crawler":
+		p.y = terrain.y_at(chunk_idx, nx, p.z)
+	anchor.position = p
+
+
+## Swaps the model for what is left of it. Called once, when destroyed.
+func wreck() -> void:
+	if not is_instance_valid(anchor):
+		return
+	if kind == "gunboat":
+		var tw := model.create_tween().set_parallel(true)
+		tw.tween_property(model, "position:y", -2.2, 1.6).set_ease(Tween.EASE_IN)
+		tw.tween_property(model, "rotation:z", 0.5, 1.6)
+		tw.chain().tween_callback(model.queue_free)
+		return
+	model.queue_free()
+	var r := ground_r
+	var soot := M.metal("wreck", Color(0.07, 0.06, 0.06), 0.2, 0.9)
+	F.part(anchor, F.box(), soot, Vector3(0, 0.25, 0), Vector3(0, 23, 0), Vector3(r * 1.3, 0.5, r * 1.1))
+	F.part(anchor, F.box(), soot, Vector3(r * 0.3, 0.5, -r * 0.2), Vector3(12, 60, 8), Vector3(r * 0.6, 0.8, r * 0.5))
+	F.part(anchor, F.box(), M.furnace(), Vector3(0, 0.52, 0), Vector3(0, 23, 0), Vector3(r * 0.5, 0.06, r * 0.4))
+	var smoke := Fx.steam_trail(anchor, Vector3(0, 0.8, 0), 10, r * 0.35)
+	smoke.direction = Vector3(0, 1, 0)
+	smoke.spread = 18.0
+	smoke.initial_velocity_min = 2.0
+	smoke.initial_velocity_max = 4.0
+	smoke.lifetime = 1.6
+	smoke.color_ramp = Fx.smoke_ramp()
