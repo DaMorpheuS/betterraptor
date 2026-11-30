@@ -3,6 +3,7 @@ extends Node3D
 
 const F = preload("res://scripts/ship_factory.gd")
 const M = preload("res://scripts/mats.gd")
+const Foes = preload("res://scripts/clockwork_foes.gd")
 
 const STATS := {
 	"drone": {"hp": 6.0, "r": 0.9, "value": 4, "speed": 8.5, "ram": 15.0},
@@ -15,6 +16,10 @@ const STATS := {
 	"lancer": {"hp": 34.0, "r": 1.2, "value": 25, "speed": 6.0, "ram": 25.0},
 	"turret": {"hp": 60.0, "r": 1.0, "value": 30, "speed": 0.0, "ram": 30.0},
 }
+
+## The clockwork models are drawn a little larger than they were authored,
+## so they read from the game camera's height.
+const MODEL_SCALE := 1.25
 
 var game
 var kind: String = "drone"
@@ -38,7 +43,7 @@ var hold_z: float = 0.0
 var cd: float = 1.0
 var burst: int = 0
 var vel: Vector3 = Vector3.ZERO
-var model: Node3D
+var model
 var _meshes: Array = []
 var _flash: float = 0.0
 
@@ -61,7 +66,9 @@ func setup(g, k: String, pos: Vector3, opts: Dictionary = {}) -> void:
 	hold_z = g.top_z + g.rng.randf_range(4.0, 9.0)
 	cd = g.rng.randf_range(0.5, 1.3)
 	vel = Vector3(0, 0, speed)
-	model = F.enemy_model(k)
+	model = Foes.new(k)
+	model.rotation.y = PI
+	model.scale = Vector3.ONE * MODEL_SCALE
 	add_child(model)
 	_meshes = F.collect_meshes(model)
 	if k == "sweeper":
@@ -127,6 +134,12 @@ func _radial(n: int, spd: float, bullet: String) -> void:
 		game.bullets.enemy_shot(bullet, Vector3(g.x, 0, g.z), Vector3(cos(a), 0, sin(a)) * spd * game.bullet_speed_mult, 10.0)
 
 
+## Turns the model's eye or turret towards the player.
+func _look() -> void:
+	var a := _aim()
+	model.aim = atan2(a.x, a.z) - global_rotation.y
+
+
 func tick(delta: float) -> void:
 	if not alive:
 		return
@@ -139,8 +152,7 @@ func tick(delta: float) -> void:
 	var bs: float = game.bullet_speed_mult
 	if is_part:
 		# Boss turret: just track the player.
-		var a := _aim()
-		rotation.y = atan2(a.x, a.z)
+		_look()
 		return
 
 	var p := position
@@ -163,6 +175,7 @@ func tick(delta: float) -> void:
 				if cd <= 0.0 and _can_shoot():
 					cd = 1.5
 					game.bullets.enemy_shot("orb", _muzzle(), _aim() * 9.5 * bs, 10.0)
+					model.fired()
 				if t > 4.5:
 					state = 2
 					t = 0.0
@@ -175,6 +188,7 @@ func tick(delta: float) -> void:
 			if cd <= 0.0 and _can_shoot():
 				cd = 1.5
 				game.bullets.enemy_shot("orb", Vector3(p.x, 0, p.z + 0.8), Vector3(0, 0, 9.0 * bs), 10.0)
+				model.fired()
 		"sweeper":
 			p.x += dir * speed * delta
 			p.z += 1.3 * delta
@@ -182,6 +196,7 @@ func tick(delta: float) -> void:
 			if cd <= 0.0 and _can_shoot() and absf(p.x) < game.half_w_top:
 				cd = 0.6
 				game.bullets.enemy_shot("orb", Vector3(p.x, 0, p.z + 0.5), Vector3(0, 0, 8.5 * bs), 10.0)
+				model.fired()
 		"kamikaze":
 			var want := _aim() if pl.alive and p.z < pl.position.z + 1.0 else vel.normalized()
 			var spd: float = minf(speed + 7.0 * t, 19.0)
@@ -201,6 +216,7 @@ func tick(delta: float) -> void:
 				for i in range(-2, 3):
 					var ang: float = base + i * 0.2
 					game.bullets.enemy_shot("orb_big", Vector3(p.x, 0, p.z + 1.6), Vector3(cos(ang), 0, sin(ang)) * 8.0 * bs, 14.0)
+					model.fired()
 		"lancer":
 			if state == 0:
 				p.z += speed * delta
@@ -215,6 +231,7 @@ func tick(delta: float) -> void:
 					if burst == 0:
 						burst = 3
 					game.bullets.enemy_shot("needle", _muzzle(2.0), _aim() * 17.0 * bs, 12.0)
+					model.fired()
 					burst -= 1
 					cd = 0.14 if burst > 0 else 2.0
 				if t > 8.0:
@@ -225,6 +242,9 @@ func tick(delta: float) -> void:
 					game.despawn(self)
 					return
 	position = p
+	_look()
+	if kind == "lancer":
+		model.charge = clampf(1.0 - cd / 2.0, 0.0, 1.0) if state == 1 and burst == 0 else 0.0
 
 	if p.z > game.bottom_z + 4.0 or absf(p.x) > game.half_w_top + 9.0:
 		game.despawn(self)

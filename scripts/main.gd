@@ -8,6 +8,9 @@ const F = preload("res://scripts/ship_factory.gd")
 const M = preload("res://scripts/mats.gd")
 const Spinner = preload("res://scripts/spinner.gd")
 const Warmup = preload("res://scripts/warmup.gd")
+const Ship = preload("res://scripts/clockwork_ship.gd")
+const FoeViewer = preload("res://scripts/foe_viewer.gd")
+const Viewer = preload("res://scripts/ship_viewer.gd")
 
 enum S { TITLE, PLAY, SHOP, OVER }
 
@@ -41,6 +44,16 @@ func _ready() -> void:
 	top.layer = 10
 	add_child(top)
 	top.add_child(pause_box)
+
+	if Run.start_screen == "foes":
+		_warming = false
+		add_child(FoeViewer.new())
+		return
+	if Run.start_screen == "ship":
+		# Model studio: no game, no warm-up.
+		_warming = false
+		add_child(Viewer.new())
+		return
 
 	# Compile shaders behind a loading cover before anything is playable.
 	var warm := Warmup.new()
@@ -114,6 +127,18 @@ func _show_hangar(on: bool) -> void:
 		hangar = null
 
 
+## Fits the turntable ship with what the run owns and frames it: `lift`
+## moves the picture up, to clear the shop's cards.
+func _dress_hangar(owned: Dictionary, lift: float = 0.0, announce: bool = false) -> void:
+	if hangar == null:
+		return
+	hangar.get_meta("ship").set_weapons(owned, announce)
+	var cam: Camera3D = hangar.get_meta("cam")
+	cam.v_offset = -lift
+	# Lifted means the shop: zoom in, since the ship has less room there.
+	cam.fov = 30.0 if lift > 0.0 else 40.0
+
+
 func _build_hangar() -> Node3D:
 	var root := Node3D.new()
 	var env := Environment.new()
@@ -166,9 +191,11 @@ func _build_hangar() -> Node3D:
 	for i in 12:
 		var a: float = TAU * i / 12.0
 		F.part(table, F.box(), M.copper(), Vector3(cos(a), 0, sin(a)) * 3.7 + Vector3(0, -1.3, 0), Vector3(0, -rad_to_deg(a), 0), Vector3(0.8, 0.4, 0.7))
-	var ship := F.player_ship()
+	var ship := Ship.new()
 	ship.rotation_degrees = Vector3(8, 0, 12)
 	table.add_child(ship)
+	root.set_meta("ship", ship)
+	root.set_meta("cam", cam)
 	return root
 
 
@@ -211,6 +238,7 @@ func _show_title() -> void:
 	state = S.TITLE
 	_clear_game()
 	_show_hangar(true)
+	_dress_hangar({"rivet": 1})
 	_mouse(false)
 	var lines: Array = ["A roguelike sky-shooter of steam and aether"]
 	var col := _menu_column("BETTER RAPTOR", 84, lines)
@@ -261,9 +289,11 @@ func _show_shop() -> void:
 	Sfx.music("shop")
 	_clear_game()
 	_show_hangar(true)
+	_dress_hangar(Run.weapons, 0.45)
 	_mouse(false)
 	var shop := Shop.new()
 	shop.launch.connect(_start_sector)
+	shop.bought.connect(func(): _dress_hangar(Run.weapons, 0.45, true))
 	_set_screen(shop)
 
 
@@ -277,6 +307,7 @@ func _show_over(won: bool) -> void:
 	Run.finish_run(cleared)
 	_clear_game()
 	_show_hangar(true)
+	_dress_hangar(Run.weapons)
 	_mouse(false)
 	var lines: Array = [
 		"Every sector cleared. The fleet is scrap." if won else "Shot down in sector %d of %d." % [cleared + 1, Run.MAX_SECTORS],

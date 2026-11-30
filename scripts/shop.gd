@@ -2,6 +2,8 @@ extends Control
 ## The drydock between sectors: random stock, repairs, rerolls.
 
 signal launch
+## Something was bought: the ship on the turntable may have changed.
+signal bought
 
 const UI = preload("res://scripts/ui.gd")
 const W = preload("res://scripts/weapons.gd")
@@ -21,7 +23,7 @@ var launch_btn: Button
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var shade := ColorRect.new()
-	shade.color = Color(0.03, 0.02, 0.02, 0.55)
+	shade.color = Color(0.03, 0.02, 0.02, 0.2)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(shade)
 
@@ -34,22 +36,25 @@ func _ready() -> void:
 	add_child(margin)
 
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 12)
+	col.add_theme_constant_override("separation", 8)
 	margin.add_child(col)
 
-	var title := UI.label("THE DRYDOCK", 46, UI.BRASS)
+	var title := UI.label("THE DRYDOCK", 34, UI.BRASS)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(title)
-	var sub := UI.label("Sector %d cleared.  Next: sector %d of %d." % [Run.sector, Run.sector + 1, Run.MAX_SECTORS], 18)
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	col.add_child(sub)
-	status = UI.label("", 24, UI.BRASS)
+	status = UI.label("", 20, UI.BRASS)
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(status)
 
+	# The gap here is where the ship on the turntable shows.
+	var window := Control.new()
+	window.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	window.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(window)
+
 	cards = HBoxContainer.new()
 	cards.add_theme_constant_override("separation", 16)
-	cards.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cards.custom_minimum_size = Vector2(0, 205)
 	col.add_child(cards)
 
 	loadout = UI.label("", 15)
@@ -121,7 +126,7 @@ func _repair_cost() -> int:
 
 
 func _refresh() -> void:
-	status.text = "%d cogs      Hull %d / %d      Bombs %d" % [Run.cogs, int(ceil(Run.hull)), int(Run.max_hull), Run.bombs]
+	status.text = "Next: sector %d of %d      %d cogs      Hull %d / %d      Bombs %d" % [Run.sector + 1, Run.MAX_SECTORS, Run.cogs, int(ceil(Run.hull)), int(Run.max_hull), Run.bombs]
 	var parts: Array = []
 	for id in Run.weapons:
 		parts.append("%s %s" % [W.WEAPONS[id]["name"], "I".repeat(int(Run.weapons[id]))])
@@ -192,6 +197,7 @@ func _on_buy(i: int) -> void:
 		Sfx.play("buy", -4.0)
 		_refresh()
 		launch_btn.grab_focus()
+		bought.emit()
 	else:
 		Sfx.play("deny", -6.0)
 

@@ -26,6 +26,8 @@ Debug flags go after `--`:
 | `--boss` | Skip the waves and go straight to the sector's boss |
 | `--music` | With `--autoplay`: play music and print each track as it starts |
 | `--start=shop` / `--start=play` | Skip the title |
+| `--start=ship` | Model studio: shows the clockwork ship through a fixed camera sequence |
+| `--start=foes` | Enemy line-up: the clockwork enemy and ground models next to the ship, then a pass round each (48 s) |
 | `--shot=PREFIX --shot-at=3,9` | Save `PREFIX_0.png`, ... at those game-seconds, then quit |
 
 How changes are verified:
@@ -43,6 +45,8 @@ How changes are verified:
   `xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --resolution 1280x720 -- --autoplay --god --shot=/tmp/x --shot-at=10`.
   Run these one at a time, not in parallel.
 - Records are not saved when `--autoplay` or `--god` is set.
+- Filming a model: `godot --path . --resolution 1280x720 --write-movie out.avi --fixed-fps 30 --quit-after 1380 -- --start=ship`
+  records the whole 46 s studio sequence; convert with ffmpeg.
 
 ## Windows build
 
@@ -157,6 +161,35 @@ Windows ones.
 - A target with `armoured` set cannot be hurt right now. Shots that hit it
   are absorbed; chain lightning, homing rockets and the bot pick something
   else.
+- The player ship is the clockwork ship (`clockwork_ship.gd`): riveted
+  copper and brass with working gear trains, a crank-driven piston, a
+  governor and hinged control surfaces. The player sets its `bank` and
+  `throttle`.
+- Every weapon is a visible part that is only on the ship once owned:
+  `ship.set_weapons(Run.weapons)`. Rivet Cannon: wing-root guns (a third on
+  the nose at level 3, four across the wings from level 4, cooling jackets
+  on the heavier ones). Scatter Boiler: bells beside the nose. Tesla Arc:
+  the coil on the nose. Seeker Rockets: racks on the wingtips. Side Vents:
+  steam horns on the rear flanks. Aether Lance: coil-wound barrels on the
+  wings. Shots leave from `ship.muzzles(id)`, and `ship.fired(id)` moves
+  the part. A new weapon needs a `_build_<id>()` there, a `muzzles()` entry
+  and its id in `WEAPON_IDS`.
+- Flying enemies and boss turrets use the clockwork models
+  (`clockwork_foes.gd`): blackened iron plate, green copper, red furnace
+  glow. `enemy.gd` draws them at `MODEL_SCALE` (1.25), sets `model.aim`
+  (eye or turret dome looks at the player) and `model.charge` (lancer
+  coils), and calls `model.fired()` on each shot; `boss.gd` does the same
+  for its turrets. Meshes are built once per kind and shared (`_memo`), so
+  a model must build its meshes in the same order every time.
+- The flak tower, crawler tank and gunboat are clockwork models too
+  (`Foes.GROUND_KINDS`); `ground.gd` wraps them, aims them and calls
+  `fired()`. The flak tower is a round brick drum whose walls go 4 units
+  below its origin, so it stands clear on sloping ground; its wreck leaves
+  the stump. Depots and bosses still have the old primitive look.
+- The shop keeps a gap above the cards where the turntable ship shows; a
+  bought part pops into place on it (`shop.bought`, `main._dress_hangar()`).
+- The Aether Lance fires from one wing at a time until level 3, then from
+  both.
 - Flying enemies that overlap push each other apart (`game._separate()`).
 - Between sectors: the drydock shop with 4 random offers, repair and restock.
 - All owned weapons fire together while fire is held. Currency is "cogs".
@@ -179,8 +212,14 @@ Windows ones.
 | `boss_part.gd` | Destroyable areas of the Citadel: gun battery, boiler |
 | `bullets.gd` | All projectiles and their collisions |
 | `fx.gd` | Explosions, sparks, lightning, shockwave, steam trails |
-| `ship_factory.gd` | Mesh helpers and all ship models |
+| `ship_factory.gd` | Mesh helpers and the boss and ground models (`player_ship()` and `enemy_model()` are the old, unused models) |
 | `mats.gd` | Shared material cache |
+| `mesh_kit.gd` | Meshes built from code: lofted hulls, wings, toothed gears, bent tubes |
+| `pbr.gd` | Realistic metal materials with generated textures (plates, rivets, tarnish), triplanar |
+| `clockwork_ship.gd` | The player ship: clockwork model with working gears, crank, governor, control surfaces and a part per weapon |
+| `ship_viewer.gd` | Model studio for `--start=ship` |
+| `clockwork_foes.gd` | Clockwork models with moving parts: the nine flying enemy kinds, boss turrets, flak tower, crawler tank, gunboat |
+| `foe_viewer.gd` | Enemy line-up for `--start=foes` |
 | `weapons.gd` | Weapon and passive upgrade data |
 | `shop.gd`, `hud.gd`, `ui.gd` | Drydock screen, in-flight HUD, shared UI styling |
 

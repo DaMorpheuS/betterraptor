@@ -11,6 +11,7 @@ const Enemy = preload("res://scripts/enemy.gd")
 const Bullets = preload("res://scripts/bullets.gd")
 const Ground = preload("res://scripts/ground.gd")
 const Boss = preload("res://scripts/boss.gd")
+const Ship = preload("res://scripts/clockwork_ship.gd")
 const M = preload("res://scripts/mats.gd")
 const UI = preload("res://scripts/ui.gd")
 
@@ -84,6 +85,18 @@ func _build_sector() -> Node3D:
 		b.position = Vector3(-14.0 + 5.6 * d, 0, game.top_z + (5.0 if d % 2 == 0 else 11.0))
 		if b.bubble != null:
 			b.bubble.visible = true
+
+	# The player ship with every weapon part fitted and firing.
+	var all := {}
+	for id: String in Ship.WEAPON_IDS:
+		all[id] = 3
+	var armed: Node3D = Ship.new()
+	armed.set_weapons(all)
+	armed.position = Vector3(6.0, 0, 6.0)
+	armed.process_mode = Node.PROCESS_MODE_ALWAYS
+	game.add_child(armed)
+	for id: String in Ship.WEAPON_IDS:
+		armed.fired(id)
 
 	# Ground targets, lifted clear of the terrain so each one is in view.
 	var grng := RandomNumberGenerator.new()

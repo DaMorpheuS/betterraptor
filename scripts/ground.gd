@@ -9,6 +9,7 @@ extends Node3D
 const F = preload("res://scripts/ship_factory.gd")
 const M = preload("res://scripts/mats.gd")
 const Fx = preload("res://scripts/fx.gd")
+const Foes = preload("res://scripts/clockwork_foes.gd")
 
 ## "r" is the real radius down on the ground; it looks smaller from above.
 const STATS := {
@@ -42,6 +43,8 @@ var cd: float = 1.0
 var burst: int = 0
 var model: Node3D
 var head: Node3D
+## The clockwork model inside `model`, for the kinds that have one.
+var foe
 var _meshes: Array = []
 var _flash: float = 0.0
 
@@ -60,7 +63,15 @@ func setup(g, k: String, anchor_node: Node3D, terr, idx: int, rng: RandomNumberG
 	speed = float(s["speed"])
 	dir = 1.0 if rng.randf() < 0.5 else -1.0
 	cd = rng.randf_range(0.8, 2.4)
-	model = F.ground_model(k, rng.randi_range(0, 1))
+	var variant := rng.randi_range(0, 1)
+	if k in Foes.GROUND_KINDS:
+		# Clockwork models face -Z; ground models face +Z.
+		model = Node3D.new()
+		foe = Foes.new(k)
+		foe.rotation.y = PI
+		model.add_child(foe)
+	else:
+		model = F.ground_model(k, variant)
 	anchor.add_child(model)
 	head = model.get_node_or_null("head")
 	_meshes = F.collect_meshes(model)
@@ -139,6 +150,8 @@ func tick(delta: float) -> void:
 	if head != null:
 		# The hull is turned sideways on movers, so aim the turret in world space.
 		head.global_rotation = Vector3(0, atan2(a.x, a.z), 0)
+	if foe != null:
+		foe.aim = atan2(a.x, a.z) - model.global_rotation.y
 	if kind == "depot":
 		return
 	cd -= delta
@@ -146,6 +159,8 @@ func tick(delta: float) -> void:
 		return
 	var bs: float = game.bullet_speed_mult
 	var from := position + a * (radius + 0.3)
+	if foe != null:
+		foe.fired()
 	match kind:
 		"flak":
 			cd = 3.6
@@ -194,6 +209,19 @@ func wreck() -> void:
 	model.queue_free()
 	var r := ground_r
 	var soot := M.metal("wreck", Color(0.07, 0.06, 0.06), 0.2, 0.9)
+	if kind == "flak":
+		# The tower's stump stays, so a wreck on a slope does not float.
+		F.part(anchor, F.cyl(), M.metal("prop_brick", Color(0.34, 0.2, 0.15), 0.0, 0.9), Vector3(0, -1.8, 0), Vector3.ZERO, Vector3(4.4, 4.4, 4.4))
+		F.part(anchor, F.cyl(), soot, Vector3(0, 0.42, 0), Vector3.ZERO, Vector3(3.9, 0.1, 3.9))
+		F.part(anchor, F.cyl(), M.furnace(), Vector3(0.3, 0.46, -0.2), Vector3.ZERO, Vector3(1.6, 0.06, 1.3))
+		var fsmoke := Fx.steam_trail(anchor, Vector3(0, 0.8, 0), 10, r * 0.35)
+		fsmoke.direction = Vector3(0, 1, 0)
+		fsmoke.spread = 18.0
+		fsmoke.initial_velocity_min = 2.0
+		fsmoke.initial_velocity_max = 4.0
+		fsmoke.lifetime = 1.6
+		fsmoke.color_ramp = Fx.smoke_ramp()
+		return
 	F.part(anchor, F.box(), soot, Vector3(0, 0.25, 0), Vector3(0, 23, 0), Vector3(r * 1.3, 0.5, r * 1.1))
 	F.part(anchor, F.box(), soot, Vector3(r * 0.3, 0.5, -r * 0.2), Vector3(12, 60, 8), Vector3(r * 0.6, 0.8, r * 0.5))
 	F.part(anchor, F.box(), M.furnace(), Vector3(0, 0.52, 0), Vector3(0, 23, 0), Vector3(r * 0.5, 0.06, r * 0.4))

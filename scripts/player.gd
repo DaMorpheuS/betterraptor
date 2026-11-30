@@ -2,6 +2,7 @@ extends Node3D
 ## The player's ship: movement (keys, pad or mouse), weapons, shield and hull.
 
 const F = preload("res://scripts/ship_factory.gd")
+const Ship = preload("res://scripts/clockwork_ship.gd")
 const M = preload("res://scripts/mats.gd")
 const Fx = preload("res://scripts/fx.gd")
 
@@ -19,12 +20,13 @@ var invuln: float = 0.0
 var cds: Dictionary = {}
 var mouse_mode: bool = false
 var vel: Vector3 = Vector3.ZERO
-var model: Node3D
+var model
 var bubble: MeshInstance3D
 var bubble_mat: StandardMaterial3D
 var _meshes: Array = []
 var _flash: float = 0.0
 var _side: float = 1.0
+var _lance_side: int = 0
 ## Set by the game once the boss is down: the ship flies itself from then on.
 var leaving: bool = false
 ## How long the ship stays mid-screen; the last boss makes it longer, with fireworks.
@@ -36,12 +38,11 @@ var _leave_t: float = 0.0
 
 func setup(g) -> void:
 	game = g
-	model = F.player_ship()
+	model = Ship.new()
+	model.set_weapons(Run.weapons)
 	add_child(model)
 	_meshes = F.collect_meshes(model)
 	shield = Run.max_shield
-	Fx.steam_trail(self, Vector3(-0.62, -0.08, 1.7))
-	Fx.steam_trail(self, Vector3(0.62, -0.08, 1.7))
 
 	bubble_mat = StandardMaterial3D.new()
 	bubble_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -90,6 +91,7 @@ func tick(delta: float) -> void:
 	var lim: float = game.half_w_at(position.z) - 1.8
 	position.x = clampf(position.x, -lim, lim)
 	model.rotation.z = lerpf(model.rotation.z, clampf(-vel.x * 0.035, -0.6, 0.6), 1.0 - exp(-10.0 * delta))
+	_drive_model()
 
 	# --- shield
 	shield_delay -= delta
@@ -138,9 +140,17 @@ func _leave(delta: float) -> void:
 		vel.z -= 70.0 * delta
 		position += vel * delta
 	model.rotation.z = lerpf(model.rotation.z, clampf(-vel.x * 0.035, -0.6, 0.6), 1.0 - exp(-10.0 * delta))
+	_drive_model()
 	bubble.visible = false
 	for m in _meshes:
 		m.material_overlay = null
+
+
+## Tells the ship model how it is being flown, so its control surfaces,
+## engine and guns move to match.
+func _drive_model() -> void:
+	model.bank = clampf(vel.x / Run.speed, -1.0, 1.0)
+	model.throttle = clampf(0.7 - 0.3 * vel.z / Run.speed, 0.0, 1.0)
 
 
 ## Fires one volley; returns the weapon's cooldown.
@@ -150,25 +160,22 @@ func _fire(id: String, lvl: int) -> float:
 	var bl = game.bullets
 	match id:
 		"rivet":
-			var xs: Array = [-0.45, 0.45]
-			if lvl == 3:
-				xs = [-0.5, 0.0, 0.5]
-			elif lvl >= 4:
-				xs = [-0.9, -0.35, 0.35, 0.9]
 			var dmg: float = [4.0, 5.0, 5.0, 5.0, 7.0][lvl - 1]
-			for x: float in xs:
-				bl.player_shot("rivet", p + Vector3(x, 0, -1.4), Vector3(0, 0, -36.0), dmg * dm)
+			for m: Vector3 in model.muzzles("rivet"):
+				bl.player_shot("rivet", p + Vector3(m.x, 0, m.z), Vector3(0, 0, -36.0), dmg * dm)
+			model.fired("rivet")
 			Sfx.play("shoot", -14.0, 0.06, 0.05)
 			return 0.16
 		"scatter":
 			var n: int = 5 + 2 * lvl
 			for i in n:
 				var a: float = -PI * 0.5 + randf_range(-0.42, 0.42)
-				bl.player_shot("shrapnel", p + Vector3(0, 0, -1.5), Vector3(cos(a), 0, sin(a)) * randf_range(20.0, 26.0), (3.0 + 0.6 * lvl) * dm, {"life": 0.55})
+				bl.player_shot("shrapnel", p + Vector3(0, 0, -1.8), Vector3(cos(a), 0, sin(a)) * randf_range(20.0, 26.0), (3.0 + 0.6 * lvl) * dm, {"life": 0.55})
+			model.fired("scatter")
 			Sfx.play("scatter", -10.0)
 			return 0.55
 		"tesla":
-			var from := p + Vector3(0, 0.2, -1.0)
+			var from := p + Vector3(0, 0.2, -2.2)
 			var hit_ids: Array = []
 			var dmg2: float = (9.0 + 5.0 * lvl) * dm
 			var reach: float = 17.0
@@ -196,6 +203,7 @@ func _fire(id: String, lvl: int) -> float:
 				dmg2 *= 0.7
 				reach = 8.0
 			if not hit_ids.is_empty():
+				model.fired("tesla")
 				Sfx.play("zap", -9.0)
 				return 0.5
 			return 0.1
@@ -203,18 +211,25 @@ func _fire(id: String, lvl: int) -> float:
 			var count: int = [1, 2, 2, 3][lvl - 1]
 			for i in count:
 				_side = -_side
-				var sx: float = _side * (0.9 + 0.5 * (i >> 1))
-				bl.player_shot("rocket", p + Vector3(sx, 0, 0.2), Vector3(_side * 6.0, 0, -12.0), (11.0 + 3.0 * lvl) * dm, {"homing": 5.0, "life": 3.0})
+				var rack: Vector3 = model.muzzles("seeker")[0 if _side < 0.0 else 1]
+				bl.player_shot("rocket", p + Vector3(rack.x + _side * 0.12 * (i >> 1), 0, rack.z), Vector3(_side * 6.0, 0, -12.0), (11.0 + 3.0 * lvl) * dm, {"homing": 5.0, "life": 3.0})
+				model.fired("seeker", 0 if _side < 0.0 else 1)
 			Sfx.play("rocket", -12.0)
 			return 0.9
 		"vents":
-			for s: float in [-1.0, 1.0]:
-				bl.player_shot("steam", p + Vector3(s * 1.2, 0, 0.3), Vector3(s * 18.0, 0, -2.0), (5.0 + 2.0 * lvl) * dm, {"life": 0.35 + 0.12 * lvl, "pierce": 2})
+			for m: Vector3 in model.muzzles("vents"):
+				bl.player_shot("steam", p + Vector3(m.x, 0, m.z), Vector3(signf(m.x) * 18.0, 0, -2.0), (5.0 + 2.0 * lvl) * dm, {"life": 0.35 + 0.12 * lvl, "pierce": 2})
+			model.fired("vents")
 			return 0.3
 		"lance":
-			var xs2: Array = [0.0] if lvl < 3 else [-0.6, 0.6]
-			for x: float in xs2:
-				bl.player_shot("lance", p + Vector3(x, 0, -2.0), Vector3(0, 0, -46.0), (13.0 + 6.0 * lvl) * dm, {"pierce": 99})
+			# One lance at a time until level 3, then both together.
+			var lances: Array = model.muzzles("lance")
+			_lance_side = 1 - _lance_side
+			for i in lances.size():
+				if lvl >= 3 or i == _lance_side:
+					var m: Vector3 = lances[i]
+					bl.player_shot("lance", p + Vector3(m.x, 0, m.z), Vector3(0, 0, -46.0), (13.0 + 6.0 * lvl) * dm, {"pierce": 99})
+					model.fired("lance", i)
 			Sfx.play("lance", -10.0)
 			return 0.8
 	return 0.5

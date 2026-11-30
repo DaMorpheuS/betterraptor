@@ -504,6 +504,8 @@ func _attack(delta: float) -> void:
 			var src = q["src"]
 			if src == null or (is_instance_valid(src) and src.alive):
 				var pos: Vector3 = _at(Vector3(0, 0, 2.0)) if src == null else src.global_position
+				if src != null:
+					src.model.fired()
 				pos.y = 0.0
 				game.bullets.enemy_shot("orb", pos, _aim_from(pos) * 10.0 * game.bullet_speed_mult, 10.0)
 			queue.remove_at(qi)
