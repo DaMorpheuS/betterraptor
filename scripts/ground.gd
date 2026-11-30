@@ -35,6 +35,7 @@ var alive: bool = true
 var is_boss: bool = false
 var is_part: bool = false
 var is_ground: bool = true
+var armoured: bool = false
 var t: float = 0.0
 var dir: float = 1.0
 var cd: float = 1.0

@@ -10,6 +10,7 @@ const Game = preload("res://scripts/game.gd")
 const Enemy = preload("res://scripts/enemy.gd")
 const Bullets = preload("res://scripts/bullets.gd")
 const Ground = preload("res://scripts/ground.gd")
+const Boss = preload("res://scripts/boss.gd")
 const M = preload("res://scripts/mats.gd")
 const UI = preload("res://scripts/ui.gd")
 
@@ -73,7 +74,16 @@ func _build_sector() -> Node3D:
 			e._set_overlay(M.flash())
 
 	game._spawn_boss()
-	game.boss.position = Vector3(0, 0, game.top_z + 6.5)
+	game.boss.position = Vector3(-14.0, 0, game.top_z + 5.0)
+	# One of every other boss type too, with the Citadel's shield showing.
+	var brng := RandomNumberGenerator.new()
+	for d in range(1, Boss.TYPES.size()):
+		var b: Node3D = Boss.new()
+		game.add_child(b)
+		b.setup(game, brng, d)
+		b.position = Vector3(-14.0 + 5.6 * d, 0, game.top_z + (5.0 if d % 2 == 0 else 11.0))
+		if b.bubble != null:
+			b.bubble.visible = true
 
 	# Ground targets, lifted clear of the terrain so each one is in view.
 	var grng := RandomNumberGenerator.new()
@@ -99,6 +109,7 @@ func _build_sector() -> Node3D:
 	game.fx.spark(Vector3(-2, 0, 1.0))
 	game.fx.lightning(Vector3(1, 0, 1.0), Vector3(5, 0, 0.0))
 	game.fx.shockwave(Vector3(7, 0, 1.0), Color(0.4, 0.95, 1.0), 6.0)
+	game.fx.firework(Vector3(-9, 0, 4.0), Vector3(-9, 0, 2.0), Color(1.0, 0.35, 0.6))
 	return game
 
 

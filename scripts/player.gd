@@ -5,6 +5,11 @@ const F = preload("res://scripts/ship_factory.gd")
 const M = preload("res://scripts/mats.gd")
 const Fx = preload("res://scripts/fx.gd")
 
+## Seconds the ship stays mid-screen after the boss, then about 1.3 s to fly off.
+const HOLD_TIME := 7.0
+const FINAL_HOLD_TIME := 20.0
+const FIREWORK_COLOURS := [Color(0.4, 0.95, 1.0), Color(1.0, 0.8, 0.3), Color(1.0, 0.35, 0.6), Color(0.5, 1.0, 0.45), Color(0.75, 0.5, 1.0), Color(1.0, 0.5, 0.15)]
+
 var game
 var radius: float = 0.6
 var alive: bool = true
@@ -20,6 +25,13 @@ var bubble_mat: StandardMaterial3D
 var _meshes: Array = []
 var _flash: float = 0.0
 var _side: float = 1.0
+## Set by the game once the boss is down: the ship flies itself from then on.
+var leaving: bool = false
+## How long the ship stays mid-screen; the last boss makes it longer, with fireworks.
+var hold: float = HOLD_TIME
+var fireworks: bool = false
+var _fw_cd: float = 1.2
+var _leave_t: float = 0.0
 
 
 func setup(g) -> void:
@@ -53,6 +65,9 @@ func _input(event: InputEvent) -> void:
 
 func tick(delta: float) -> void:
 	if not alive:
+		return
+	if leaving:
+		_leave(delta)
 		return
 	invuln = maxf(0.0, invuln - delta)
 
@@ -99,6 +114,35 @@ func tick(delta: float) -> void:
 		_bomb()
 
 
+## After the boss: glide to the middle of the screen, hold there, then fly
+## off the top. Nothing can hurt the ship and it does not fire.
+func _leave(delta: float) -> void:
+	_leave_t += delta
+	invuln = 1.0
+	if _leave_t < hold:
+		var mid := Vector3(0.0, 0.0, (game.top_z + game.bottom_z) * 0.5)
+		var before := position
+		position = position.lerp(mid, 1.0 - exp(-2.2 * delta))
+		vel = (position - before) / maxf(delta, 0.0001)
+		_fw_cd -= delta
+		if fireworks and _fw_cd <= 0.0 and _leave_t < hold - 0.8:
+			_fw_cd = randf_range(0.18, 0.42)
+			var z: float = randf_range(game.top_z + 2.5, game.bottom_z - 2.5)
+			var x: float = randf_range(-1.0, 1.0) * (game.half_w_at(z) - 1.5)
+			var to := Vector3(x, 0, z)
+			if to.distance_to(position) > 4.0:
+				game.fx.firework(position, to, FIREWORK_COLOURS.pick_random())
+				Sfx.play("rocket", -18.0, 0.25, 0.1)
+	else:
+		vel.x = 0.0
+		vel.z -= 70.0 * delta
+		position += vel * delta
+	model.rotation.z = lerpf(model.rotation.z, clampf(-vel.x * 0.035, -0.6, 0.6), 1.0 - exp(-10.0 * delta))
+	bubble.visible = false
+	for m in _meshes:
+		m.material_overlay = null
+
+
 ## Fires one volley; returns the weapon's cooldown.
 func _fire(id: String, lvl: int) -> float:
 	var p := position
@@ -132,7 +176,7 @@ func _fire(id: String, lvl: int) -> float:
 				var best = null
 				var best_d: float = reach * reach
 				for e in game.targets:
-					if not e.alive or hit_ids.has(e.get_instance_id()):
+					if not e.alive or e.armoured or hit_ids.has(e.get_instance_id()):
 						continue
 					var ep: Vector3 = e.global_position
 					if ep.z < game.top_z - 1.0:
@@ -191,7 +235,10 @@ func _bomb() -> void:
 
 
 func hit(dmg: float) -> void:
-	if not alive or invuln > 0.0 or Run.god:
+	if not alive or invuln > 0.0:
+		return
+	Run.hits_taken += 1
+	if Run.god:
 		return
 	shield_delay = 3.2
 	if shield > 0.0:
@@ -221,7 +268,7 @@ func _bot() -> Vector2:
 	var tx: float = 0.0
 	var best_d: float = 1e9
 	for e in game.targets:
-		if not e.alive:
+		if not e.alive or e.armoured:
 			continue
 		var ep: Vector3 = e.global_position
 		if ep.z < game.top_z or ep.z > position.z:
@@ -231,7 +278,9 @@ func _bot() -> Vector2:
 			best_d = d
 			tx = ep.x
 	var mx: float = clampf((tx - position.x) * 0.6, -1.0, 1.0)
-	for b in game.bullets.enemy_bullets:
+	# An invulnerable bot has no reason to dodge, and dodging can pin it to
+	# the edge under heavy fire, away from what it should be shooting.
+	for b in ([] if Run.god else game.bullets.enemy_bullets):
 		var bp: Vector3 = b.node.position
 		var dz: float = bp.z - position.z
 		var dx: float = bp.x - position.x

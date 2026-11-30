@@ -23,6 +23,8 @@ Debug flags go after `--`:
 | `--fast=N` | Time scale |
 | `--seed=N` | Fixed run seed |
 | `--sector=N` | Start at sector index N (0-based) |
+| `--boss` | Skip the waves and go straight to the sector's boss |
+| `--music` | With `--autoplay`: play music and print each track as it starts |
 | `--start=shop` / `--start=play` | Skip the title |
 | `--shot=PREFIX --shot-at=3,9` | Save `PREFIX_0.png`, ... at those game-seconds, then quit |
 
@@ -32,6 +34,11 @@ How changes are verified:
   must reach `AUTOPLAY END won=true` with no `SCRIPT ERROR`.
 - Balance check: the same without `--god`, over several seeds. The bot barely
   dodges; it currently dies in sectors 3 to 5. A bot that wins means too easy.
+- Bosses: an autoplay run prints one `BOSS sector=.. seconds=.. hits=..`
+  line per boss killed and `DIED sector=.. during=..` when the bot is shot
+  down. With `--god` the bot does not dodge, so `hits` compares how dense
+  each boss's fire is; both numbers should rise with the sector. To try one
+  boss by hand: `godot --path . -- --sector=5 --boss --start=play`.
 - Visuals: render screenshots in a virtual display and look at them, e.g.
   `xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --resolution 1280x720 -- --autoplay --god --shot=/tmp/x --shot-at=10`.
   Run these one at a time, not in parallel.
@@ -75,6 +82,20 @@ Notes:
   with its own material) must be reachable from `_build_sector()` there, or it will
   freeze the game the first time it shows up.
 
+## Linux build
+
+The preset "Linux" builds a single x86_64 binary with the game data
+embedded. It needs `linux_release.x86_64` (and `linux_debug.x86_64` for a
+debug build) from the same templates archive, in the same folder as the
+Windows ones.
+
+1. Run the script-error check and the import, as for Windows.
+2. `mkdir -p build/linux && godot --headless --path . --export-release "Linux" build/linux/BetterRaptor.x86_64`
+3. Check it here: `build/linux/BetterRaptor.x86_64 --headless -- --autoplay --god --fast=6 --seed=1234`
+   must reach `AUTOPLAY END won=true`.
+4. `cd build && tar -czf BetterRaptor-linux-test.tar.gz -C linux BetterRaptor.x86_64`
+   (tar keeps the file executable).
+
 ## Design
 
 - Gameplay is 2D on the y = 0 plane, rendered in real 3D. -Z is up the screen.
@@ -83,18 +104,25 @@ Notes:
 - So far ships, terrain, effects and UI are built in code from primitive
   meshes, and sound effects are synthesised at startup. That is how the first
   version was made, not a rule: asset files are fine.
-- Music: `Sfx.music(kind)` crossfades to a random track from `music/<kind>/`
-  ("menu", "shop", "level", "boss"); `Sfx.music("")` fades to silence. Menu
-  plays on the title and game-over screens, shop in the drydock, a level
-  track from sector launch, a boss track from the boss warning, then silence
-  when the sector ends. The pick is not tied to the run seed. Silent in
-  autoplay runs.
-- Adding a track: `tools/prep_music.sh <file> <kind>`, then the import. The
-  script trims silence from both ends, including a stray sound followed by
-  a long silence at the start (one supplied file had 22 s of that), sets every track to the same loudness and writes Ogg Vorbis, which
-  loops without the gap mp3 has. Originals are kept in `music_src/`, which is
-  not in git or in the build. The tracks' origin and licence are not recorded
-  here; settle that before any public release.
+- Music lives in `music/<kind>/`. Each sector has its own tracks:
+  `level/level<N>.ogg` from sector launch and `boss/boss<N>.ogg` from the
+  boss warning (`Sfx.music(kind, fade, N)`; without a number, or if the file
+  is missing, a random track of that kind). `menu` plays on the title and
+  game-over screens, `shop` in the drydock. Tracks loop and crossfade.
+- When a boss dies, `Sfx.jingle("victory")` fades the music out and plays
+  `music/jingle/victory.ogg` once; the last boss gets `final_victory`. Shop
+  and menu music wait until the jingle is over; launching a sector cuts it
+  short. Dying plays no jingle.
+- Music is silent in autoplay runs unless `--music` is given.
+- Adding a track: `tools/prep_music.sh <file> <kind> [name] [extra seconds]`,
+  then the import. The script trims silence from both ends, including a
+  stray sound next to a long silence (supplied files had up to 22 s of that
+  at the start), sets every track to the same loudness and writes Ogg
+  Vorbis, which loops without the gap mp3 has. A very quiet intro is not
+  silence to the script: measure it and pass the extra seconds to cut
+  (level2 2.5, level3 1.5, level6 0.5). Originals are kept in `music_src/`,
+  which is not in git or in the build. The tracks' origin and licence are
+  not recorded here; settle that before any public release.
 - The title screen says the game's name: `Sfx.say("title")` plays
   `sounds/better_raptor.wav` (not in autoplay runs). The clip was generated
   with Piper, voice `en_US-joe-medium` (CC0), length scale 1.6, then pitched
@@ -111,6 +139,24 @@ Notes:
   plane at the spot where its model appears on screen (`game.to_plane()`), so
   every weapon hits what the player sees. They cannot be rammed, do not hold
   up the boss, and no new ones appear once the boss warning starts.
+- Bosses: each sector ends with its own boss type, in a fixed order (table
+  `TYPES` in `boss.gd`): Dreadnought, Gearwheel, Fortress, Mantis, Twin Coil,
+  Citadel. A type fixes the hull, the way of moving, one signature attack and
+  the difficulty numbers (health, pace, turret pairs). The rest of the attack
+  set, which mounts carry turrets, the accent colour and the first half of
+  the name come from the sector seed, so a boss differs per run.
+- The Citadel (sector 6) is fought in three stages: four gun batteries, then
+  two boilers that hold a shield over the core, then the core. Batteries and
+  boilers are separate targets (`boss_part.gd`). The Citadel's own hit area
+  is only the central keep, so shots reach the parts on its deck.
+- After the boss dies the ship flies itself (`player.leaving`): it glides to
+  the middle of the screen, holds there for `HOLD_TIME` (7 s) while the cogs
+  fly in, then leaves off the top, and the shop or end screen opens.
+  After the last boss it holds for `FINAL_HOLD_TIME` (20 s, the length of
+  the `final_victory` jingle) and fires fireworks (`fx.firework()`).
+- A target with `armoured` set cannot be hurt right now. Shots that hit it
+  are absorbed; chain lightning, homing rockets and the bot pick something
+  else.
 - Flying enemies that overlap push each other apart (`game._separate()`).
 - Between sectors: the drydock shop with 4 random offers, repair and restock.
 - All owned weapons fire together while fire is held. Currency is "cogs".
@@ -120,7 +166,7 @@ Notes:
 | File | Role |
 |---|---|
 | `run_state.gd` | Autoload `Run`: run state, prices and buying, input map, record, debug flags |
-| `sfx.gd` | Autoload `Sfx`: synthesised sound effects, recorded voice lines, menu music |
+| `sfx.gd` | Autoload `Sfx`: synthesised sound effects, recorded voice lines, music and jingles |
 | `main.gd` | Screen flow: title, sector, shop, game over; hangar backdrop; screenshot hook |
 | `warmup.gd` | Startup loading screen that draws one of everything so shaders compile before play |
 | `game.gd` | One sector: world, camera, spawning, pickups, ramming, state machine up to the boss |
@@ -129,7 +175,8 @@ Notes:
 | `player.gd` | Movement, weapons, shield, bomb, autoplay bot |
 | `enemy.gd` | Enemy stats and behaviours; also boss turrets (`is_part`) |
 | `ground.gd` | Ground targets: depot, flak gun, crawler tank, gunboat (`is_ground`) |
-| `boss.gd` | Procedural boss: hull style, turrets, attack patterns, movement, name |
+| `boss.gd` | The six boss types: hulls, movement, attack patterns, Citadel stages |
+| `boss_part.gd` | Destroyable areas of the Citadel: gun battery, boiler |
 | `bullets.gd` | All projectiles and their collisions |
 | `fx.gd` | Explosions, sparks, lightning, shockwave, steam trails |
 | `ship_factory.gd` | Mesh helpers and all ship models |
@@ -143,7 +190,7 @@ Conventions:
 - `game` references are untyped, so give explicit types to values read through
   them (`var p: Vector3 = game.player.position`); `:=` on those fails to parse.
 - Anything in `game.targets` must offer `alive`, `is_boss`, `is_part`,
-  `is_ground`, `ram`, `radius`, `value`, `hit_test()`, `take_damage()`,
+  `is_ground`, `armoured`, `ram`, `radius`, `value`, `hit_test()`, `take_damage()`,
   `tick()`. Its `global_position` must be its position on the play plane.
 - `game.gd` drives `tick(delta)` on player, enemies, boss and bullets in a
   fixed order; only spinners and particles use their own `_process`.

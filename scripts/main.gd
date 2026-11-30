@@ -236,7 +236,7 @@ func _new_run() -> void:
 
 func _start_sector() -> void:
 	state = S.PLAY
-	Sfx.music("level")
+	Sfx.music("level", 0.25, Run.sector + 1)
 	_set_screen(null)
 	_show_hangar(false)
 	_clear_game()

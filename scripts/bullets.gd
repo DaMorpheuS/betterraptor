@@ -87,7 +87,7 @@ func tick(delta: float) -> void:
 			var best = null
 			var best_d := 1e9
 			for e in targets:
-				if not e.alive:
+				if not e.alive or e.armoured:
 					continue
 				var ep: Vector3 = e.global_position
 				if ep.z < game.top_z:

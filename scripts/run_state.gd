@@ -35,6 +35,10 @@ var best_score: int = 0
 # Debug / test flags, set with: godot --path . -- --autoplay --god --fast=4 ...
 var autoplay: bool = false
 var god: bool = false
+var boss_only: bool = false
+var music_log: bool = false
+## Shots that reached the player, counted even in god mode; used to compare bosses.
+var hits_taken: int = 0
 var start_sector: int = 0
 var start_screen: String = ""
 var forced_seed: int = 0
@@ -51,6 +55,10 @@ func _ready() -> void:
 			autoplay = true
 		elif a == "--god":
 			god = true
+		elif a == "--boss":
+			boss_only = true
+		elif a == "--music":
+			music_log = true
 		elif a.begins_with("--fast="):
 			Engine.time_scale = float(a.get_slice("=", 1))
 		elif a.begins_with("--sector="):

@@ -6,6 +6,8 @@ const RATE := 22050
 const MUSIC_DIR := "res://music"
 const MUSIC_DB := -5.0
 const SILENT_DB := -50.0
+## Kinds that wait for a victory jingle to finish; the others cut it short.
+const AFTER_JINGLE := ["menu", "shop"]
 const VOICE := {
 	"title": preload("res://sounds/better_raptor.wav"),
 }
@@ -16,11 +18,13 @@ var _next: int = 0
 var _last: Dictionary = {}
 var _lp: float = 0.0
 var _voice: AudioStreamPlayer
-## Track lists by kind ("menu", "shop", "level", "boss"): one folder each in `music/`.
+## Track lists by kind ("menu", "shop", "level", "boss", "jingle"): one folder each in `music/`.
 var _tracks: Dictionary = {}
 var _last_track: Dictionary = {}
-var _music_kind: String = ""
+var _music_key: String = ""
 var _music: AudioStreamPlayer
+var _jingle: AudioStreamPlayer
+var _queued: String = ""
 
 
 func _ready() -> void:
@@ -31,6 +35,9 @@ func _ready() -> void:
 		_players.append(p)
 	_voice = AudioStreamPlayer.new()
 	add_child(_voice)
+	_jingle = AudioStreamPlayer.new()
+	_jingle.finished.connect(_jingle_done)
+	add_child(_jingle)
 	_find_music()
 	_build()
 
@@ -72,13 +79,24 @@ func _find_music() -> void:
 		_tracks[kind.trim_suffix("/")] = list
 
 
-## Crossfades to a random track of this kind; "" fades to silence. Asking for
-## the kind that is already playing changes nothing, so music carries on
-## between screens of the same kind.
-func music(kind: String, fade: float = 0.25) -> void:
-	if Run.autoplay or kind == _music_kind:
+## Crossfades to a track of this kind; "" fades to silence. With `number`, the
+## track is the one named <kind><number> ("level3"); without it, or if that
+## file is missing, a random one. Asking for what is already playing changes
+## nothing, so music carries on between screens of the same kind.
+func music(kind: String, fade: float = 0.25, number: int = 0) -> void:
+	if _muted():
 		return
-	_music_kind = kind
+	if _jingle.playing and kind in AFTER_JINGLE:
+		# The shop or menu music starts when the jingle is over.
+		_queued = kind
+		return
+	_queued = ""
+	if _jingle.playing and kind != "":
+		_jingle.stop()
+	var key := "%s:%d" % [kind, number]
+	if key == _music_key:
+		return
+	_music_key = key
 	if _music != null:
 		var old := _music
 		_music = null
@@ -88,11 +106,18 @@ func music(kind: String, fade: float = 0.25) -> void:
 	var list: Array = _tracks.get(kind, [])
 	if list.is_empty():
 		return
-	var path: String = list.pick_random()
-	if list.size() > 1:
-		while path == _last_track.get(kind, ""):
-			path = list.pick_random()
+	var path := ""
+	for p in list:
+		if number > 0 and p.get_file().get_basename() == "%s%d" % [kind, number]:
+			path = p
+	if path == "":
+		path = list.pick_random()
+		if list.size() > 1:
+			while path == _last_track.get(kind, ""):
+				path = list.pick_random()
 	_last_track[kind] = path
+	if Run.music_log:
+		print("MUSIC ", path)
 	var stream: AudioStream = load(path)
 	if stream is AudioStreamMP3 or stream is AudioStreamOggVorbis:
 		stream.loop = true
@@ -105,6 +130,33 @@ func music(kind: String, fade: float = 0.25) -> void:
 	_music.play()
 	# Fading in on a decibel scale sounds late, so most of the rise comes early.
 	_music.create_tween().tween_property(_music, "volume_db", MUSIC_DB, fade).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+
+
+## Autoplay runs are silent, unless --music asks for the music to be logged.
+func _muted() -> bool:
+	return Run.autoplay and not Run.music_log
+
+
+## Fades the music out and plays `music/jingle/<id>` once.
+func jingle(id: String, fade: float = 0.6) -> void:
+	if _muted():
+		return
+	music("", fade)
+	for p in _tracks.get("jingle", []):
+		if p.get_file().get_basename() == id:
+			var stream: AudioStream = load(p)
+			if stream is AudioStreamMP3 or stream is AudioStreamOggVorbis:
+				stream.loop = false
+			_jingle.stream = stream
+			_jingle.volume_db = MUSIC_DB
+			if Run.music_log:
+				print("JINGLE ", p)
+			_jingle.play()
+
+
+func _jingle_done() -> void:
+	if _queued != "":
+		music(_queued, 1.0)
 
 
 func _make(id: String, dur: float, f: Callable) -> void:

@@ -38,6 +38,8 @@ var fx
 var terrain
 var hud
 var boss = null
+var _boss_t0: float = 0.0
+var _boss_hits0: int = 0
 var targets: Array = []
 var pickups: Array = []
 var bullet_speed_mult: float = 1.0
@@ -228,7 +230,9 @@ func _spawn_boss() -> void:
 	add_child(boss)
 	boss.setup(self, Run.sector_rng(), depth)
 	targets.append(boss)
-	hud.show_boss(boss.boss_name)
+	hud.show_boss(boss.bar_label())
+	_boss_t0 = time
+	_boss_hits0 = Run.hits_taken
 
 
 ## Flying enemies that overlap push each other apart, so they slide around
@@ -369,6 +373,8 @@ func on_ground_killed(g) -> void:
 
 
 func on_boss_killed(b) -> void:
+	if Run.autoplay:
+		print("BOSS sector=%d name=\"%s\" seconds=%.0f hits=%d" % [depth + 1, b.boss_name, time - _boss_t0, Run.hits_taken - _boss_hits0])
 	Run.kills += 1
 	Run.score += b.value * 20
 	var pos: Vector3 = b.global_position
@@ -383,10 +389,14 @@ func on_boss_killed(b) -> void:
 			e.take_damage(9999.0)
 	boss = null
 	hud.hide_boss()
-	hud.banner("SECTOR CLEARED", "Salvage bonus  +%d cogs" % _bonus(), 3.0)
+	hud.banner("THE FLEET IS SCRAP" if depth + 1 >= Run.MAX_SECTORS else "SECTOR CLEARED", "Salvage bonus  +%d cogs" % _bonus(), 3.0)
 	Run.add_cogs(_bonus())
 	magnet_all = true
-	Sfx.music("", 2.0)
+	Sfx.jingle("final_victory" if depth + 1 >= Run.MAX_SECTORS else "victory")
+	player.leaving = true
+	if depth + 1 >= Run.MAX_SECTORS:
+		player.hold = player.FINAL_HOLD_TIME
+		player.fireworks = true
 	state = "cleared"
 	state_t = 0.0
 
@@ -396,6 +406,8 @@ func _bonus() -> int:
 
 
 func on_player_killed() -> void:
+	if Run.autoplay:
+		print("DIED sector=%d during=%s" % [depth + 1, state])
 	fx.explosion(player.position, 3.0)
 	fx.shockwave(player.position, Color(1.0, 0.5, 0.2), 30.0)
 	add_shake(1.5)
@@ -416,6 +428,8 @@ func _process(delta: float) -> void:
 	match state:
 		"waves":
 			var events: Array = level["events"]
+			if Run.boss_only and time > 1.0:
+				ev_i = events.size()  # --boss: skip the waves
 			while ev_i < events.size() and float(events[ev_i]["t"]) <= time:
 				_spawn_event(events[ev_i])
 				ev_i += 1
@@ -424,16 +438,16 @@ func _process(delta: float) -> void:
 				state_t = 0.0
 				hud.banner("WARNING", "Something enormous approaches", 2.4)
 				Sfx.play("alarm", -4.0)
-				Sfx.music("boss", 2.0)
+				Sfx.music("boss", 2.0, depth + 1)
 		"warning":
 			if state_t > 3.0:
 				_spawn_boss()
 				state = "boss"
 		"boss":
 			if boss != null:
-				hud.set_boss(boss.hp / boss.max_hp)
+				hud.set_boss(boss.bar())
 		"cleared":
-			if state_t > 4.5:
+			if state_t > player.hold + 1.4:
 				state = "done"
 				sector_cleared.emit()
 		"dead":

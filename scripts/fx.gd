@@ -169,6 +169,45 @@ func spark(pos: Vector3, color: Color = Color(1.0, 0.8, 0.4)) -> void:
 	p.emitting = true
 
 
+## A rocket that flies from `from` to `to` and bursts there in a ring of sparks.
+func firework(from: Vector3, to: Vector3, color: Color) -> void:
+	var fly := 0.55
+	var root := _burst_root(from, fly + 1.6)
+	var mat := M.glow("fw_" + color.to_html(false), color, 2.2)
+	var head := F.part(root, F.sphere(), mat, Vector3.ZERO, Vector3.ZERO, Vector3(0.28, 0.28, 0.28))
+	steam_trail(head, Vector3.ZERO, 14, 0.12)
+	var tw := root.create_tween()
+	tw.tween_property(root, "position", to, fly).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	tw.tween_callback(_firework_burst.bind(root, head, mat))
+
+
+func _firework_burst(root: Node3D, head: Node3D, mat: Material) -> void:
+	head.queue_free()
+	Sfx.play("explode", -16.0, 0.3, 0.12)
+	for ring in 2:
+		var p := CPUParticles3D.new()
+		p.mesh = F.box()
+		p.material_override = mat
+		p.amount = 48 if ring == 0 else 24
+		p.lifetime = 1.2
+		p.one_shot = true
+		p.explosiveness = 1.0
+		p.direction = Vector3(0, 0, 1)
+		p.spread = 180.0
+		p.flatness = 0.75
+		p.initial_velocity_min = 11.0 if ring == 0 else 3.0
+		p.initial_velocity_max = 13.0 if ring == 0 else 7.0
+		p.damping_min = 5.0
+		p.damping_max = 7.0
+		p.gravity = Vector3(0, 0, 2.5)
+		p.scale_amount_min = 0.3
+		p.scale_amount_max = 0.5
+		p.scale_amount_curve = shrink_curve()
+		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(p)
+		p.emitting = true
+
+
 func lightning(a: Vector3, b: Vector3, color: Color = Color(0.6, 0.9, 1.0)) -> void:
 	var root := _burst_root(Vector3.ZERO, 0.11)
 	var mat := M.glow("bolt_" + color.to_html(false), color, 6.0)
