@@ -10,6 +10,7 @@ var hull_text: Label
 var cogs_label: Label
 var sector_label: Label
 var loadout: HBoxContainer
+var bomb_box: HBoxContainer
 var _loadout_key: String = ""
 var banner_title: Label
 var banner_sub: Label
@@ -63,7 +64,7 @@ func _ready() -> void:
 	sector_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	tr.add_child(sector_label)
 
-	# Bottom-left: bombs and loadout.
+	# Bottom-left: the weapons carried.
 	var bl := VBoxContainer.new()
 	bl.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	bl.size_flags_vertical = Control.SIZE_SHRINK_END
@@ -73,6 +74,13 @@ func _ready() -> void:
 	loadout.add_theme_constant_override("separation", 6)
 	loadout.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bl.add_child(loadout)
+
+	# Bottom-right: bombs left.
+	bomb_box = HBoxContainer.new()
+	bomb_box.size_flags_horizontal = Control.SIZE_SHRINK_END
+	bomb_box.size_flags_vertical = Control.SIZE_SHRINK_END
+	bomb_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_child(bomb_box)
 
 	# Top-centre: boss bar.
 	boss_box = VBoxContainer.new()
@@ -130,11 +138,11 @@ func refresh(shield: float) -> void:
 	var key := "%s|%d" % [str(Run.weapons), Run.bombs]
 	if key != _loadout_key:
 		_loadout_key = key
-		for c in loadout.get_children():
+		for c in loadout.get_children() + bomb_box.get_children():
 			c.queue_free()
 		for id: String in Run.weapons:
 			loadout.add_child(_chip(id, int(Run.weapons[id]), UI.BRASS))
-		loadout.add_child(_chip("bomb", Run.bombs, UI.AETHER))
+		bomb_box.add_child(_chip("bomb", Run.bombs, UI.AETHER))
 
 
 ## One plate of the loadout row: a picture of the shot and a number
