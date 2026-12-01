@@ -88,7 +88,8 @@ func _ready() -> void:
 
 func _auto() -> void:
 	for i in offers.size():
-		_on_buy(i)
+		if offers[i]["id"] != "bomb" or Run.bombs < Run.MAX_BOMBS:
+			_on_buy(i)
 	_on_repair()
 	await get_tree().create_timer(0.5).timeout
 	launch.emit()
@@ -101,6 +102,8 @@ func _roll() -> void:
 		if Run.level_of(id) < int(W.WEAPONS[id]["max"]):
 			weapons.append(id)
 	for id in W.PASSIVES:
+		if id == "bomb" and Run.bombs >= Run.MAX_BOMBS:
+			continue
 		if Run.level_of(id) < int(W.PASSIVES[id]["max"]):
 			others.append(id)
 	offers.clear()
@@ -128,7 +131,7 @@ func _repair_cost() -> int:
 
 
 func _refresh() -> void:
-	status.text = "Next: sector %d of %d      %d cogs      Hull %d / %d      Bombs %d" % [Run.sector + 1, Run.MAX_SECTORS, Run.cogs, int(ceil(Run.hull)), int(Run.max_hull), Run.bombs]
+	status.text = "Next: sector %d of %d      %d cogs      Hull %d / %d      Bombs %d / %d" % [Run.sector + 1, Run.MAX_SECTORS, Run.cogs, int(ceil(Run.hull)), int(Run.max_hull), Run.bombs, Run.MAX_BOMBS]
 	var parts: Array = []
 	for id in Run.weapons:
 		parts.append("%s %s" % [W.WEAPONS[id]["name"], "I".repeat(int(Run.weapons[id]))])
@@ -180,6 +183,9 @@ func _card(i: int) -> Control:
 	var btn := UI.button("", 20)
 	if offer["sold"]:
 		btn.text = "SOLD"
+		btn.disabled = true
+	elif id == "bomb" and Run.bombs >= Run.MAX_BOMBS:
+		btn.text = "Rack full"
 		btn.disabled = true
 	else:
 		var p := Run.price(id)

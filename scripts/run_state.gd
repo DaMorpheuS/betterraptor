@@ -24,6 +24,11 @@ var fire_rate_mult: float = 1.0
 var damage_mult: float = 1.0
 var cog_mult: float = 1.0
 var magnet: float = 4.5
+## Most bombs the ship can carry. At the limit, bomb drops turn into cogs
+## and the shop does not sell them.
+const MAX_BOMBS := 5
+## Cogs paid for a bomb picked up with a full rack.
+const BOMB_COGS := 25
 var bombs: int = 2
 var weapons: Dictionary = {}
 var passives: Dictionary = {}
@@ -123,6 +128,8 @@ func price(id: String) -> int:
 
 
 func buy(id: String) -> bool:
+	if id == "bomb" and bombs >= MAX_BOMBS:
+		return false
 	var p := price(id)
 	if cogs < p:
 		return false

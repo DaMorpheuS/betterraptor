@@ -19,7 +19,7 @@ const PASSIVES := {
 	"powder": {"name": "Refined Powder", "desc": "+15% damage on all weapons.", "cost": 110, "max": 5},
 	"magnet": {"name": "Lodestone Array", "desc": "Pulls cogs in from much further away.", "cost": 40, "max": 3},
 	"ledger": {"name": "Salvager's Ledger", "desc": "+20% cogs from wrecks.", "cost": 80, "max": 4},
-	"bomb": {"name": "Aether Bomb", "desc": "+1 screen-clearing bomb.", "cost": 55, "max": 99},
+	"bomb": {"name": "Aether Bomb", "desc": "+1 screen-clearing bomb. The rack holds 5.", "cost": 55, "max": 99},
 }
 
 static func is_weapon(id: String) -> bool:

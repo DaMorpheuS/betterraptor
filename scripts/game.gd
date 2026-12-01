@@ -294,6 +294,16 @@ func _drop_cogs(pos: Vector3, value: int) -> void:
 			_spawn_pickup(pos, "cog", v)
 
 
+## A bomb drop, or the same worth in cogs when the rack is full.
+func _drop_bomb(pos: Vector3) -> void:
+	if Run.bombs < Run.MAX_BOMBS:
+		_spawn_pickup(pos, "bomb", 0)
+		return
+	var n := 5
+	for i in n:
+		_spawn_pickup(pos, "cog", Run.BOMB_COGS / n)
+
+
 func _tick_pickups(delta: float) -> void:
 	var pp: Vector3 = player.position
 	var i := pickups.size() - 1
@@ -321,8 +331,14 @@ func _tick_pickups(delta: float) -> void:
 						hud.banner("", "Hull repaired +20", 1.0)
 						Sfx.play("buy", -6.0)
 					"bomb":
-						Run.bombs += 1
-						hud.banner("", "Aether bomb +1", 1.0)
+						if Run.bombs < Run.MAX_BOMBS:
+							Run.bombs += 1
+							hud.banner("", "Aether bomb +1", 1.0)
+						else:
+							# Picked up with a full rack: paid out in cogs.
+							Run.add_cogs(Run.BOMB_COGS)
+							Run.score += Run.BOMB_COGS
+							hud.banner("", "Bomb rack full: +%d cogs" % Run.BOMB_COGS, 1.0)
 						Sfx.play("buy", -6.0)
 		pk["vel"] = v
 		node.position += v * delta
@@ -349,7 +365,7 @@ func on_enemy_killed(e) -> void:
 	if roll < 0.03:
 		_spawn_pickup(pos, "repair", 0)
 	elif roll < 0.042:
-		_spawn_pickup(pos, "bomb", 0)
+		_drop_bomb(pos)
 	e.queue_free()
 
 
@@ -366,7 +382,7 @@ func on_ground_killed(g) -> void:
 	if g.kind == "depot":
 		var roll := rng.randf()
 		if roll < 0.1:
-			_spawn_pickup(pos, "bomb", 0)
+			_drop_bomb(pos)
 		elif roll < 0.2:
 			_spawn_pickup(pos, "repair", 0)
 	g.wreck()
