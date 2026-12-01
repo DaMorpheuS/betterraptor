@@ -85,6 +85,11 @@ func _build_sector() -> Node3D:
 		b.position = Vector3(-14.0 + 5.6 * d, 0, game.top_z + (5.0 if d % 2 == 0 else 11.0))
 		if b.bubble != null:
 			b.bubble.visible = true
+		b.place_visual()
+		# Hatches open, so the Fortress's flames are drawn too.
+		b.model.process_mode = Node.PROCESS_MODE_ALWAYS
+		b.model.charge = 1.0
+	game.bullets.enemy_seeker(Vector3(-2.0, 0, 4.0), Vector3(0, 0, 0.01), 0.0)
 
 	# The player ship with every weapon part fitted and firing.
 	var all := {}

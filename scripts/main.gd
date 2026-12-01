@@ -9,6 +9,7 @@ const M = preload("res://scripts/mats.gd")
 const Spinner = preload("res://scripts/spinner.gd")
 const Warmup = preload("res://scripts/warmup.gd")
 const Ship = preload("res://scripts/clockwork_ship.gd")
+const BossViewer = preload("res://scripts/boss_viewer.gd")
 const FoeViewer = preload("res://scripts/foe_viewer.gd")
 const Viewer = preload("res://scripts/ship_viewer.gd")
 
@@ -45,6 +46,10 @@ func _ready() -> void:
 	add_child(top)
 	top.add_child(pause_box)
 
+	if Run.start_screen == "bosses":
+		_warming = false
+		add_child(BossViewer.new())
+		return
 	if Run.start_screen == "foes":
 		_warming = false
 		add_child(FoeViewer.new())

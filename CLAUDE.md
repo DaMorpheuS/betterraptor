@@ -28,6 +28,7 @@ Debug flags go after `--`:
 | `--start=shop` / `--start=play` | Skip the title |
 | `--start=ship` | Model studio: shows the clockwork ship through a fixed camera sequence |
 | `--start=foes` | Enemy line-up: the clockwork enemy and ground models next to the ship, then a pass round each (48 s) |
+| `--start=bosses` | Boss studio: each clockwork boss hull in turn, from above and then low (48 s) |
 | `--shot=PREFIX --shot-at=3,9` | Save `PREFIX_0.png`, ... at those game-seconds, then quit |
 
 How changes are verified:
@@ -149,10 +150,31 @@ Windows ones.
   the difficulty numbers (health, pace, turret pairs). The rest of the attack
   set, which mounts carry turrets, the accent colour and the first half of
   the name come from the sector seed, so a boss differs per run.
-- The Citadel (sector 6) is fought in three stages: four gun batteries, then
-  two boilers that hold a shield over the core, then the core. Batteries and
-  boilers are separate targets (`boss_part.gd`). The Citadel's own hit area
-  is only the central keep, so shots reach the parts on its deck.
+- Boss hulls are clockwork models (`clockwork_bosses.gd`), built facing -Z
+  and turned to face the player; `boss._from_model()` converts a point on
+  the hull to boss space. Turret mounts are `Bosses.MOUNTS`; a platform is
+  built only under a mount that carries a turret. `boss.gd` drives the hull:
+  `model.fired()` (Dreadnought gallery guns, Mantis pincers), `model.charge`
+  (Fortress hatches and flames, Twin Coil rings), `model.wheel_speed`,
+  `model.pulse` (core, faster when enraged).
+- The Gearwheel's signature attack fires from the gun ports on its rim
+  (`model.port_now(i)`), which turn with the wheel; the wheel speeds up
+  while it runs.
+- The Mantis has no turrets (its back moves). Its six leg pincers fire
+  seeking shots in turn (`bullets.enemy_seeker()`): these turn towards the
+  player for 2 s, then fly straight, and cannot be shot down.
+- The Citadel (sector 6) is a square fortress, larger than the other
+  bosses, fought in three stages: six gun batteries, then four boilers that
+  hold a shield over the core, then the core. Batteries and boilers are
+  separate targets (`boss_part.gd`, positions `Bosses.BATTERY_AT` and
+  `BOILER_AT`). The Citadel's own hit area is only the central keep, so
+  shots reach the parts on its deck. Nothing on it rams (`ram` is 0, and
+  targets with no `ram` are skipped), because the player has to fly over
+  it to reach the rear batteries. It hangs lower than other bosses so all
+  of it is on screen. Lightning runs over it by itself. Everything drawn
+  for it hangs under `boss.sink`, which `place_visual()` scales away from
+  the camera: on screen nothing changes, but the player's ship is then
+  drawn in front of the fortress instead of inside it.
 - After the boss dies the ship flies itself (`player.leaving`): it glides to
   the middle of the screen, holds there for `HOLD_TIME` (7 s) while the cogs
   fly in, then leaves off the top, and the shop or end screen opens.
@@ -185,7 +207,7 @@ Windows ones.
   (`Foes.GROUND_KINDS`); `ground.gd` wraps them, aims them and calls
   `fired()`. The flak tower is a round brick drum whose walls go 4 units
   below its origin, so it stands clear on sloping ground; its wreck leaves
-  the stump. Depots and bosses still have the old primitive look.
+  the stump. Depots still have the old primitive look.
 - The shop keeps a gap above the cards where the turntable ship shows; a
   bought part pops into place on it (`shop.bought`, `main._dress_hangar()`).
 - The Aether Lance fires from one wing at a time until level 3, then from
@@ -208,7 +230,7 @@ Windows ones.
 | `player.gd` | Movement, weapons, shield, bomb, autoplay bot |
 | `enemy.gd` | Enemy stats and behaviours; also boss turrets (`is_part`) |
 | `ground.gd` | Ground targets: depot, flak gun, crawler tank, gunboat (`is_ground`) |
-| `boss.gd` | The six boss types: hulls, movement, attack patterns, Citadel stages |
+| `boss.gd` | The six boss types: movement, attack patterns, Citadel stages; drives the clockwork hull |
 | `boss_part.gd` | Destroyable areas of the Citadel: gun battery, boiler |
 | `bullets.gd` | All projectiles and their collisions |
 | `fx.gd` | Explosions, sparks, lightning, shockwave, steam trails |
@@ -220,6 +242,8 @@ Windows ones.
 | `ship_viewer.gd` | Model studio for `--start=ship` |
 | `clockwork_foes.gd` | Clockwork models with moving parts: the nine flying enemy kinds, boss turrets, flak tower, crawler tank, gunboat |
 | `foe_viewer.gd` | Enemy line-up for `--start=foes` |
+| `clockwork_bosses.gd` | Clockwork hulls for the six bosses and the Citadel's battery and boiler, with their moving parts |
+| `boss_viewer.gd` | Boss studio for `--start=bosses` |
 | `weapons.gd` | Weapon and passive upgrade data |
 | `shop.gd`, `hud.gd`, `ui.gd` | Drydock screen, in-flight HUD, shared UI styling |
 

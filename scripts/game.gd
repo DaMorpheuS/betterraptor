@@ -468,7 +468,7 @@ func _process(delta: float) -> void:
 	# Ramming.
 	if player.alive:
 		for e in targets:
-			if is_instance_valid(e) and e.alive and not e.is_ground and e.hit_test(player.position, player.radius):
+			if is_instance_valid(e) and e.alive and not e.is_ground and e.ram > 0.0 and e.hit_test(player.position, player.radius):
 				player.hit(e.ram)
 				if not e.is_boss and not e.is_part:
 					e.take_damage(9999.0)

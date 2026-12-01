@@ -160,6 +160,21 @@ static func iron_plate() -> StandardMaterial3D:
 	return m
 
 
+## Iron plate for boss hulls: the same metal in much larger plates.
+static func hull_iron() -> StandardMaterial3D:
+	var m := _metal("hull_iron", Color(0.4, 0.4, 0.46), true, 0.42, 1.15)
+	m.metallic = 0.6
+	return m
+
+
+## Painted armour plate in a boss's accent colour.
+static func paint(color: Color) -> StandardMaterial3D:
+	var c := color.lightened(0.12)
+	var m := _metal("paint_" + color.to_html(false), c, true, 0.42, 1.25)
+	m.metallic = 0.25
+	return m
+
+
 ## Dark gunmetal for enemy machinery.
 static func gunmetal() -> StandardMaterial3D:
 	var m := _metal("gunmetal", Color(0.5, 0.52, 0.56), false, 2.4, 0.9)

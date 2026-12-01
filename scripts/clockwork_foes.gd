@@ -39,6 +39,9 @@ var _coil_mat: StandardMaterial3D
 
 func _init(k: String = "drone") -> void:
 	kind = k
+	# A subclass passes "" and builds its own model.
+	if k == "":
+		return
 	call("_build_" + k)
 	_animate(0.0)
 

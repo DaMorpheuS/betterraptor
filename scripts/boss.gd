@@ -5,6 +5,7 @@ extends Node3D
 ## the sector's seeded RNG, so the same boss fights differently every run.
 
 const F = preload("res://scripts/ship_factory.gd")
+const Bosses = preload("res://scripts/clockwork_bosses.gd")
 const M = preload("res://scripts/mats.gd")
 const Enemy = preload("res://scripts/enemy.gd")
 const Spinner = preload("res://scripts/spinner.gd")
@@ -23,7 +24,7 @@ const TYPES := [
 		"hull": "gear", "move": "weave", "sig": "gears", "skip": ["spiral"]},
 	{"noun": "Fortress", "hp": 1600.0, "pace": 1.25, "pairs": [2, 2], "extra": 2,
 		"hull": "fortress", "move": "sweep", "sig": "carpet", "skip": ["rain", "minions"]},
-	{"noun": "Mantis", "hp": 2200.0, "pace": 1.4, "pairs": [2, 3], "extra": 3,
+	{"noun": "Mantis", "hp": 2200.0, "pace": 1.4, "pairs": [0, 0], "extra": 3,
 		"hull": "mantis", "move": "dart", "sig": "claws", "skip": ["needles"]},
 	{"noun": "Twin Coil", "hp": 3300.0, "pace": 1.55, "pairs": [3, 3], "extra": 3,
 		"hull": "twin", "move": "loom", "sig": "wall", "skip": ["ring"]},
@@ -32,8 +33,6 @@ const TYPES := [
 ]
 ## The Citadel is fought in stages; each must be finished to open the next.
 const STAGES := ["", "Outer batteries", "Boilers", "Core"]
-const BATTERY_AT := [Vector3(-8.2, 0.55, 1.3), Vector3(8.2, 0.55, 1.3), Vector3(-4.4, 0.55, 2.4), Vector3(4.4, 0.55, 2.4)]
-const BOILER_AT := [Vector3(-5.9, 0.55, -1.3), Vector3(5.9, 0.55, -1.3)]
 const PATTERNS := ["burst", "fan", "spiral", "ring", "rain", "minions", "needles"]
 const ACCENTS := [Color(0.22, 0.48, 0.4), Color(0.5, 0.12, 0.1), Color(0.16, 0.22, 0.42), Color(0.2, 0.19, 0.19), Color(0.36, 0.15, 0.36)]
 
@@ -61,6 +60,16 @@ var volley: int = 0
 var burst: int = 0
 var gap: float = 0.0
 var claws: Array = []
+## Mantis: its six leg emitters, which fire seeking shots in turn.
+var stings: Array = []
+var sting_i: int = 0
+var sting_cd: float = 2.0
+var port_set: int = 0
+## Citadel only: everything that is drawn hangs under this node, which is
+## pushed away from the camera (see _place_visual), so the player's ship
+## is drawn over the fortress when it flies across.
+var sink: Node3D
+const SINK := 1.22
 var arc: Node3D
 var stage: int = 0  # 0 = not a staged boss
 var batteries: Array = []
@@ -85,7 +94,7 @@ var move_phase: float = 0.0
 var die_t: float = 0.0
 var boom_cd: float = 0.0
 var depth: int = 0
-var model: Node3D
+var model
 var core_mat: StandardMaterial3D
 var _meshes: Array = []
 var _flash: float = 0.0
@@ -121,6 +130,11 @@ func setup(g, rng: RandomNumberGenerator, d: int) -> void:
 		var tmp: Vector3 = points[i]
 		points[i] = points[j]
 		points[j] = tmp
+	pairs = mini(pairs, points.size())
+	var used: Array = []
+	for i in pairs:
+		used.append(_from_model(points[i]))
+	model.add_platforms(used)
 	for i in pairs:
 		var pt: Vector3 = points[i]
 		for s: float in [-1.0, 1.0]:
@@ -136,7 +150,8 @@ func setup(g, rng: RandomNumberGenerator, d: int) -> void:
 	_meshes = F.collect_meshes(model)
 	if type["hull"] == "citadel":
 		_build_parts(rng)
-	home_z = game.top_z + 6.5
+	# The Citadel hangs lower, so all of it is on screen.
+	home_z = game.top_z + (8.6 if type["hull"] == "citadel" else 6.5)
 	position = Vector3(0, 0, game.top_z - 12.0)
 
 
@@ -144,17 +159,21 @@ func setup(g, rng: RandomNumberGenerator, d: int) -> void:
 func _build_parts(rng: RandomNumberGenerator) -> void:
 	stage = 1
 	armoured = true
-	for at: Vector3 in BATTERY_AT:
+	for mat_at: Vector3 in Bosses.BATTERY_AT:
+		var at := _from_model(mat_at)
 		var b := Part.new()
 		add_child(b)
-		b.setup(game, self, "battery", at, 260.0, rng.randf_range(0.6, 2.6))
+		b.setup(game, self, "battery", at, 140.0, rng.randf_range(0.6, 2.6))
+		b.sink_into(sink)
 		b.armoured = false
 		batteries.append(b)
 		game.targets.append(b)
-	for at: Vector3 in BOILER_AT:
+	for mbo_at: Vector3 in Bosses.BOILER_AT:
+		var at := _from_model(mbo_at)
 		var bo := Part.new()
 		add_child(bo)
-		bo.setup(game, self, "boiler", at, 480.0, 0.0)
+		bo.setup(game, self, "boiler", at, 200.0, 0.0)
+		bo.sink_into(sink)
 		boilers.append(bo)
 		game.targets.append(bo)
 
@@ -190,7 +209,7 @@ func _next_stage() -> void:
 		bubble.visible = true
 		for bo in boilers:
 			bo.armoured = false
-			Fx.steam_trail(bo, Vector3(0, 2.5, 0), 10, 0.5)
+			Fx.steam_trail(bo.holder, Vector3(0, 2.5, 0), 10, 0.5)
 		game.hud.banner("", "The armour is gone. Break the boilers!", 2.2)
 	else:
 		bubble.visible = false
@@ -221,128 +240,33 @@ func bar() -> float:
 
 
 func _build(hull: String, accent_i: int) -> Array:
-	model = Node3D.new()
+	# The clockwork hull faces -Z; bosses face the player, so it is turned.
+	model = Bosses.new(hull, ACCENTS[accent_i])
+	model.rotation.y = PI
 	add_child(model)
-	var accent := M.metal("boss_accent_%d" % accent_i, ACCENTS[accent_i], 0.45, 0.55)
-	var iron := M.iron()
-	var brass := M.brass()
-	var copper := M.copper()
-	var steel := M.steel()
-	var furnace := M.furnace()
-
-	core_mat = StandardMaterial3D.new()
-	core_mat.albedo_color = Color(1.0, 0.4, 0.1)
-	core_mat.emission_enabled = true
-	core_mat.emission = Color(1.0, 0.4, 0.1)
-	core_mat.emission_energy_multiplier = 4.0
-
+	core_mat = model.core_mat
+	shutters = model.shutters
 	var points: Array = []
+	for pt: Vector3 in Bosses.MOUNTS[hull]:
+		points.append(_from_model(pt))
 	match hull:
-		"airship":  # Dreadnought, broadside on.
-			F.part(model, F.capsule(), accent, Vector3.ZERO, Vector3(0, 0, 90), Vector3(3.0, 5.5, 4.2))
-			for x: float in [-3.4, -1.7, 0.0, 1.7, 3.4]:
-				F.part(model, F.cyl(), iron, Vector3(x, 0, 0), Vector3(0, 0, 90), Vector3(3.1, 0.16, 4.3))
-			F.part(model, F.box(), brass, Vector3(0, 1.5, 0), Vector3.ZERO, Vector3(6.5, 0.3, 2.4))
-			F.part(model, F.box(), iron, Vector3(0, 1.9, -0.5), Vector3.ZERO, Vector3(1.8, 0.6, 1.1))
-			F.part(model, F.sphere(), core_mat, Vector3(0, 1.8, 0.75), Vector3.ZERO, Vector3(1.3, 0.9, 1.3))
-			for s: float in [-1.0, 1.0]:
-				F.part(model, F.cyl(), iron, Vector3(s * 2.3, 2.1, -0.5), Vector3.ZERO, Vector3(0.55, 1.1, 0.55))
-				F.part(model, F.cyl(), furnace, Vector3(s * 2.3, 2.67, -0.5), Vector3.ZERO, Vector3(0.4, 0.06, 0.4))
-				F.part(model, F.box(), copper, Vector3(s * 5.7, 0, -0.6), Vector3.ZERO, Vector3(0.2, 2.6, 2.4))
-				F.part(model, F.box(), copper, Vector3(s * 5.7, 0, -0.6), Vector3.ZERO, Vector3(0.2, 0.2, 4.4))
-				F.rotor(model, Vector3(s * 4.3, 1.4, 1.6), 1.0, steel, 18.0)
-				F.cylz(model, copper, Vector3(s * 1.2, 1.2, 1.9), 0.14, 1.6)
+		"airship":
 			circles = [[Vector3.ZERO, 2.5], [Vector3(-3.3, 0, 0), 2.0], [Vector3(3.3, 0, 0), 2.0]]
-			points = [Vector3(2.4, 1.75, 0.9), Vector3(4.3, 1.2, -0.7), Vector3(1.2, 1.75, -1.0)]
 			half_span = 5.6
-		"fortress":  # Flying fortress.
-			F.part(model, F.box(), iron, Vector3.ZERO, Vector3.ZERO, Vector3(4.4, 1.4, 6.2))
-			F.conez(model, accent, Vector3(0, 0, 4.1), 2.0, 2.0, 1.0)
-			F.part(model, F.sphere(), M.glass(), Vector3(0, 0.8, 0.2), Vector3.ZERO, Vector3(1.7, 1.0, 2.4))
-			F.part(model, F.sphere(), core_mat, Vector3(0, 0.75, 2.5), Vector3.ZERO, Vector3(1.3, 0.9, 1.3))
-			for s: float in [-1.0, 1.0]:
-				F.part(model, F.box(), accent, Vector3(s * 4.6, 0, -0.5), Vector3(0, s * 16.0, 0), Vector3(5.6, 0.5, 3.4))
-				F.part(model, F.cyl(), copper, Vector3(s * 4.6, 0.32, 0.9), Vector3(0, s * 16.0, 90), Vector3(0.3, 5.4, 0.3))
-				F.cylz(model, iron, Vector3(s * 3.4, 0.3, -2.6), 0.75, 2.4)
-				F.cylz(model, furnace, Vector3(s * 3.4, 0.3, -3.84), 0.55, 0.08)
-				F.cylz(model, brass, Vector3(s * 3.4, 0.3, -1.4), 0.82, 0.2)
-				F.part(model, F.box(), brass, Vector3(s * 7.1, 0.1, -1.6), Vector3.ZERO, Vector3(0.3, 1.2, 2.0))
+		"fortress":
 			circles = [[Vector3.ZERO, 3.1], [Vector3(-4.7, 0, -0.6), 2.2], [Vector3(4.7, 0, -0.6), 2.2]]
-			points = [Vector3(2.6, 0.5, 1.6), Vector3(5.2, 0.4, 0.3), Vector3(1.3, 0.9, -1.6)]
 			half_span = 7.2
-		"mantis":  # Clockwork crab: plated abdomen, two long claw arms.
-			F.part(model, F.sphere(), iron, Vector3.ZERO, Vector3.ZERO, Vector3(4.2, 1.6, 3.6))
-			F.part(model, F.sphere(), accent, Vector3(0, 0.1, -3.0), Vector3.ZERO, Vector3(3.6, 1.5, 4.6))
-			for i in 3:
-				F.part(model, F.box(), brass, Vector3(0, 0.82 - 0.06 * i, -1.9 - 1.15 * i), Vector3.ZERO, Vector3(3.0 - 0.5 * i, 0.14, 0.3))
-			F.part(model, F.sphere(), iron, Vector3(0, 0.2, 2.1), Vector3.ZERO, Vector3(1.9, 1.1, 1.7))
-			F.part(model, F.sphere(), core_mat, Vector3(0, 0.9, 0), Vector3.ZERO, Vector3(1.3, 0.9, 1.3))
-			var tip := M.glow("boss_claw", Color(1.0, 0.15, 0.9), 4.0)
-			for s: float in [-1.0, 1.0]:
-				F.part(model, F.sphere(), core_mat, Vector3(s * 0.55, 0.5, 2.7), Vector3.ZERO, Vector3(0.5, 0.5, 0.5))
-				F.part(model, F.box(), copper, Vector3(s * 3.1, 0.2, 1.0), Vector3(0, -s * 9.0, 0), Vector3(2.9, 0.45, 0.6))
-				F.part(model, F.sphere(), brass, Vector3(s * 4.4, 0.2, 1.2), Vector3.ZERO, Vector3(0.95, 0.95, 0.95))
-				F.part(model, F.box(), copper, Vector3(s * 3.9, 0.2, 2.7), Vector3(0, -s * 18.4, 0), Vector3(0.5, 0.45, 3.2))
-				F.part(model, F.sphere(), tip, Vector3(s * 3.4, 0.2, 4.3), Vector3.ZERO, Vector3(0.55, 0.55, 0.55))
-				F.conez(model, steel, Vector3(s * 3.4 - 0.38, 0.2, 4.9), 0.26, 1.5, 1.0)
-				F.conez(model, steel, Vector3(s * 3.4 + 0.38, 0.2, 4.9), 0.26, 1.5, 1.0)
-				for i in 3:
-					F.part(model, F.box(), iron, Vector3(s * 2.9, -0.1, -0.7 - 1.1 * i), Vector3(0, s * (14.0 + 12.0 * i), 0), Vector3(3.2, 0.2, 0.26))
-			claws = [Vector3(-3.4, 0, 5.2), Vector3(3.4, 0, 5.2)]
+		"mantis":
+			claws = [Vector3(-3.4, 0, 5.3), Vector3(3.4, 0, 5.3)]
+			for at: Vector3 in model.sting_at:
+				stings.append(_from_model(at))
 			circles = [[Vector3.ZERO, 2.3], [Vector3(0, 0, -3.0), 2.1], [Vector3(-3.7, 0, 2.6), 1.2], [Vector3(3.7, 0, 2.6), 1.2]]
-			points = [Vector3(1.5, 0.75, -0.9), Vector3(1.2, 0.8, -3.2), Vector3(2.0, 0.6, 0.6)]
 			half_span = 5.0
-		"twin":  # Two hulls with coil towers, joined by a bridge and a live arc.
-			var arc_mat := M.glow("boss_arc", Color(1.0, 0.15, 0.9), 5.0)
-			F.part(model, F.box(), iron, Vector3(0, 0.2, 0), Vector3.ZERO, Vector3(5.6, 0.5, 1.5))
-			F.part(model, F.box(), brass, Vector3(0, 0.3, 1.2), Vector3(0, 10, 0), Vector3(5.4, 0.2, 0.2))
-			F.part(model, F.box(), brass, Vector3(0, 0.3, -1.2), Vector3(0, -10, 0), Vector3(5.4, 0.2, 0.2))
-			F.part(model, F.sphere(), core_mat, Vector3(0, 0.8, 0), Vector3.ZERO, Vector3(1.4, 0.9, 1.4))
-			for s: float in [-1.0, 1.0]:
-				var hx: float = s * 3.7
-				F.part(model, F.capsule(), accent, Vector3(hx, 0, 0), Vector3(90, 0, 0), Vector3(2.6, 3.4, 2.0))
-				for z: float in [-1.7, 0.0, 1.7]:
-					F.part(model, F.cyl(), iron, Vector3(hx, 0, z), Vector3(90, 0, 0), Vector3(2.7, 0.18, 2.1))
-				F.cylz(model, iron, Vector3(hx, 0, -3.5), 0.8, 1.2)
-				F.cylz(model, furnace, Vector3(hx, 0, -4.14), 0.6, 0.08)
-				F.part(model, F.box(), copper, Vector3(s * 5.15, 0, -1.6), Vector3.ZERO, Vector3(0.2, 1.9, 2.4))
-				F.part(model, F.cyl(), copper, Vector3(hx, 1.6, 0), Vector3.ZERO, Vector3(0.7, 1.9, 0.7))
-				for y: float in [1.2, 1.7, 2.2]:
-					F.part(model, F.torus(), brass, Vector3(hx, y, 0), Vector3.ZERO, Vector3(1.4, 0.9, 1.4))
-				F.part(model, F.sphere(), arc_mat, Vector3(hx, 2.75, 0), Vector3.ZERO, Vector3(0.9, 0.9, 0.9))
-			arc = Node3D.new()
-			arc.position = Vector3(0, 2.75, 0)
-			model.add_child(arc)
-			F.part(arc, F.cyl(), arc_mat, Vector3(-1.85, 0.12, 0), Vector3(0, 0, 86), Vector3(0.13, 3.75, 0.13))
-			F.part(arc, F.cyl(), arc_mat, Vector3(1.85, 0.12, 0), Vector3(0, 0, 94), Vector3(0.13, 3.75, 0.13))
-			F.part(arc, F.cyl(), arc_mat, Vector3(0, -0.2, 0), Vector3(0, 0, 90), Vector3(0.07, 7.3, 0.07))
+		"twin":
 			circles = [[Vector3(-3.7, 0, 0), 2.1], [Vector3(3.7, 0, 0), 2.1], [Vector3(-3.7, 0, 2.3), 1.3], [Vector3(3.7, 0, 2.3), 1.3],
 				[Vector3(-3.7, 0, -2.3), 1.3], [Vector3(3.7, 0, -2.3), 1.3], [Vector3.ZERO, 1.5]]
-			points = [Vector3(3.7, 1.05, 2.3), Vector3(3.7, 1.05, -2.2), Vector3(1.7, 0.6, 0.0)]
 			half_span = 6.0
-		"citadel":  # A flying fortress-city: long armoured deck, keep, towers.
-			F.part(model, F.box(), iron, Vector3.ZERO, Vector3.ZERO, Vector3(14.5, 1.0, 6.2))
-			F.part(model, F.box(), accent, Vector3(0, 0.1, -3.4), Vector3.ZERO, Vector3(11.0, 0.8, 1.4))
-			F.part(model, F.box(), brass, Vector3(0, 0.52, 3.0), Vector3.ZERO, Vector3(14.0, 0.14, 0.3))
-			F.part(model, F.box(), brass, Vector3(0, 0.52, -2.6), Vector3.ZERO, Vector3(14.0, 0.14, 0.3))
-			for s: float in [-1.0, 1.0]:
-				F.part(model, F.cyl(), iron, Vector3(s * 7.3, 0, 0), Vector3.ZERO, Vector3(6.2, 1.0, 6.2))
-				F.part(model, F.torus(), brass, Vector3(s * 7.3, 0.45, 0), Vector3.ZERO, Vector3(5.6, 1.4, 5.6))
-				F.part(model, F.cyl(), accent, Vector3(s * 9.0, 0.9, -1.4), Vector3.ZERO, Vector3(1.3, 1.6, 1.3))
-				F.part(model, F.cone(), copper, Vector3(s * 9.0, 2.2, -1.4), Vector3.ZERO, Vector3(1.6, 1.1, 1.6))
-				F.part(model, F.cyl(), iron, Vector3(s * 2.6, 1.5, -2.6), Vector3.ZERO, Vector3(0.9, 2.4, 0.9))
-				F.part(model, F.cyl(), furnace, Vector3(s * 2.6, 2.72, -2.6), Vector3.ZERO, Vector3(0.7, 0.06, 0.7))
-				F.part(model, F.cyl(), copper, Vector3(s * 4.2, 0.75, -1.3), Vector3(0, 0, 90), Vector3(0.35, 3.0, 0.35))
-				F.rotor(model, Vector3(s * 10.6, 0.7, 2.2), 1.2, steel, 20.0)
-				F.rotor(model, Vector3(s * 10.6, 0.7, -2.2), 1.2, steel, -20.0)
-			F.part(model, F.cyl(), accent, Vector3(0, 0.9, 0), Vector3.ZERO, Vector3(5.0, 1.0, 5.0))
-			F.part(model, F.torus(), brass, Vector3(0, 1.4, 0), Vector3.ZERO, Vector3(4.6, 1.2, 4.6))
-			F.part(model, F.sphere(), core_mat, Vector3(0, 1.7, 0), Vector3.ZERO, Vector3(2.4, 1.6, 2.4))
-			shutters = Node3D.new()
-			model.add_child(shutters)
-			F.part(shutters, F.sphere(), iron, Vector3(0, 1.7, 0), Vector3.ZERO, Vector3(3.3, 2.3, 3.3))
-			for i in 4:
-				F.part(shutters, F.box(), brass, Vector3(0, 1.8, 0), Vector3(0, 45.0 * i, 0), Vector3(3.5, 0.5, 0.22))
+		"citadel":
 			var shield := StandardMaterial3D.new()
 			shield.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 			shield.albedo_color = Color(1.0, 0.25, 0.85, 0.3)
@@ -350,35 +274,43 @@ func _build(hull: String, accent_i: int) -> Array:
 			shield.emission = Color(1.0, 0.15, 0.8)
 			shield.emission_energy_multiplier = 1.4
 			shield.cull_mode = BaseMaterial3D.CULL_DISABLED
-			bubble = F.part(model, F.sphere(), shield, Vector3(0, 1.6, 0), Vector3.ZERO, Vector3(5.2, 3.6, 5.2))
+			sink = Node3D.new()
+			sink.top_level = true
+			add_child(sink)
+			remove_child(model)
+			sink.add_child(model)
+			bubble = F.part(sink, F.sphere(), shield, Vector3(0, 1.7, 0), Vector3.ZERO, Vector3(5.6, 3.8, 5.6))
 			bubble.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			bubble.visible = false
 			# Only the keep stops shots. The deck must not: its batteries and
-			# boilers sit on it and have to be reachable.
+			# boilers stand on it and have to be reachable.
 			circles = [[Vector3.ZERO, 3.0]]
-			half_span = 10.4
-		_:  # "gear": great gearwheel.
-			var wheel := Spinner.new()
-			wheel.speed = 0.5
-			model.add_child(wheel)
-			F.part(wheel, F.cyl(), iron, Vector3.ZERO, Vector3.ZERO, Vector3(9.0, 0.8, 9.0))
-			F.part(wheel, F.torus(), brass, Vector3(0, 0.4, 0), Vector3.ZERO, Vector3(7.4, 2.4, 7.4))
-			for i in 12:
-				var a: float = TAU * i / 12.0
-				F.part(wheel, F.box(), accent, Vector3(cos(a), 0, sin(a)) * 4.75, Vector3(0, -rad_to_deg(a), 0), Vector3(1.2, 0.8, 1.1))
-			var inner := Spinner.new()
-			inner.speed = -1.4
-			inner.position = Vector3(0, 0.6, 0)
-			model.add_child(inner)
-			for i in 6:
-				var a2: float = TAU * i / 6.0
-				F.part(inner, F.box(), copper, Vector3(cos(a2), 0, sin(a2)) * 1.6, Vector3(0, -rad_to_deg(a2), 0), Vector3(2.6, 0.25, 0.3))
-			F.part(model, F.sphere(), accent, Vector3(0, 0.7, 0), Vector3.ZERO, Vector3(3.2, 1.8, 3.2))
-			F.part(model, F.sphere(), core_mat, Vector3(0, 1.45, 0), Vector3.ZERO, Vector3(1.4, 0.9, 1.4))
+			half_span = 9.5
+			# The player must fly over the fortress to reach the rear
+			# batteries, so nothing on it rams, not even the keep.
+			ram = 0.0
+		_:  # "gear"
 			circles = [[Vector3.ZERO, 4.8]]
-			points = [Vector3(3.0, 0.6, 1.9), Vector3(3.5, 0.6, -1.3), Vector3(1.5, 0.6, 3.3)]
 			half_span = 5.2
 	return points
+
+
+## A point on the clockwork hull, in this boss's own space.
+## Scales the Citadel's visuals away from the camera. Seen from the camera
+## that changes nothing: every point stays on its own line of sight, so
+## the fortress keeps its place and size on screen and still lines up with
+## its hit areas on the play plane. But it is now further away than the
+## player's ship, so the ship is drawn in front of it.
+func place_visual() -> void:
+	if sink == null:
+		return
+	var eye: Vector3 = game.cam_base.origin
+	sink.global_position = eye + (global_position - eye) * SINK
+	sink.scale = Vector3.ONE * SINK
+
+
+func _from_model(v: Vector3) -> Vector3:
+	return Vector3(-v.x, v.y, -v.z)
 
 
 func hit_test(p: Vector3, r: float) -> bool:
@@ -449,18 +381,17 @@ func tick(delta: float) -> void:
 		if _flash <= 0.0:
 			for m in _meshes:
 				m.material_overlay = null
-	core_mat.emission_energy_multiplier = 3.5 + sin(t * (9.0 if enraged else 4.0)) * 1.5
-	if arc != null:
-		# The arc jumps about its own axis, so it reads as crackling.
-		arc.rotation.x = randf() * TAU
-		arc.scale.y = randf_range(0.5, 1.5)
+	model.pulse = 9.0 if enraged else 4.0
 
+	place_visual()
 	match state:
 		0:
 			position.z = move_toward(position.z, home_z, 5.0 * delta)
 			if is_equal_approx(position.z, home_z):
 				state = 1
 				t = 0.0
+				if stage > 0:
+					game.hud.banner("", "Fly over the fortress to reach every gun", 3.0)
 		1:
 			_move(delta)
 			_attack(delta)
@@ -514,6 +445,8 @@ func _attack(delta: float) -> void:
 	if not game.player.alive:
 		return
 	if rest > 0.0:
+		model.wheel_speed = 0.5
+		model.charge = move_toward(model.charge, 0.0, delta * 2.0)
 		rest -= delta
 		if rest <= 0.0:
 			pat_t = 0.0
@@ -522,6 +455,7 @@ func _attack(delta: float) -> void:
 				_spawn_minions()
 			if patterns[pat_i] == "gears":
 				spiral_dir = -spiral_dir
+				port_set = 1 - port_set
 		return
 
 	var I := _intensity()
@@ -534,17 +468,38 @@ func _attack(delta: float) -> void:
 			var voff: float = game.rng.randf() * TAU
 			for bo in _live(boilers):
 				var bg: Vector3 = bo.global_position
-				for i in 9:
-					var va: float = voff + TAU * i / 9.0
+				for i in 4:
+					var va: float = voff + TAU * i / 4.0
 					game.bullets.enemy_shot("orb", Vector3(bg.x, 0, bg.z), Vector3(cos(va), 0, sin(va)) * 6.0 * bs, 10.0)
 	var pat: String = patterns[pat_i]
 	pat_t += delta
 	cd -= delta
+	# What the hull shows for the attack that is running.
+	match pat:
+		"gears":
+			model.wheel_speed = 2.1 * I * spiral_dir
+		"carpet":
+			model.charge = move_toward(model.charge, 1.0, delta * 3.0)
+		"wall":
+			model.charge = clampf(1.0 - cd * I / 2.3, 0.0, 1.0)
+	if not stings.is_empty():
+		# The Mantis has no turrets: its legs fire seeking shots in turn.
+		sting_cd -= delta
+		if sting_cd <= 0.0:
+			sting_cd = 1.5 / I
+			# Left and right legs alternate, working from front to back.
+			var leg: int = [0, 3, 1, 4, 2, 5][sting_i % 6]
+			sting_i += 1
+			model.fired_leg(leg)
+			var leg_pos := _at(stings[leg])
+			var out: Vector3 = Vector3(signf(stings[leg].x), 0, 0.6).normalized()
+			game.bullets.enemy_seeker(leg_pos, out * 6.5 * bs, 10.0, 1.6, 2.0)
 	match pat:
 		"broadside":  # Dreadnought: a full row of shots with the gaps shifting
 			if cd <= 0.0:
 				cd = 1.5 / I
 				volley += 1
+				model.fired()
 				var nb: int = 6 + (depth >> 1)
 				var step: float = half_span * 2.0 / nb
 				var shift: float = step * 0.5 * (volley % 2)
@@ -556,12 +511,13 @@ func _attack(delta: float) -> void:
 		"gears":  # Gearwheel: three spiral arms that reverse every time
 			if cd <= 0.0:
 				cd = 0.14 / I
-				spiral_a += 0.3 * spiral_dir
-				var gpos := _at(Vector3.ZERO)
+				# Every other rim port fires straight outwards as the wheel turns.
 				for arm in 3:
-					var ga: float = spiral_a + arm * TAU / 3.0
-					var gd := Vector3(cos(ga), 0, sin(ga))
-					game.bullets.enemy_shot("orb", gpos + gd * 2.0, gd * 7.0 * bs, 10.0)
+					var port: int = arm * 2 + port_set
+					var now: Array = model.port_now(port)
+					var gd := _from_model(now[1])
+					model.fired_port(port)
+					game.bullets.enemy_shot("orb", _at(_from_model(now[0])), gd * 7.0 * bs, 10.0)
 		"carpet":  # Fortress: bombs from alternating wings, with escorts
 			if cd <= 0.0:
 				cd = 0.4 / I
@@ -576,6 +532,7 @@ func _attack(delta: float) -> void:
 					volley += 1
 				burst -= 1
 				cd = 0.085 if burst > 0 else 0.7 / I
+				model.fired()
 				var cpos := _at(claws[volley % 2])
 				var cdir := _aim_from(cpos).rotated(Vector3.UP, (burst % 3 - 1) * 0.07)
 				game.bullets.enemy_shot("needle", cpos, cdir * 15.0 * bs, 12.0)

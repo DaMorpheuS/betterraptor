@@ -15,6 +15,10 @@ class B:
 	var life: float = 5.0
 	var hit: Array = []
 	var color: Color
+	## Enemy shots only: how fast it turns towards the player (rad/s), and
+	## for how long it keeps steering.
+	var seek: float = 0.0
+	var seek_time: float = 0.0
 
 const LOOK := {
 	"rivet": {"s": Vector3(0.17, 0.17, 0.95), "r": 0.3, "c": Color(1.0, 0.8, 0.3), "e": 4.5},
@@ -25,6 +29,7 @@ const LOOK := {
 	"orb": {"s": Vector3(0.62, 0.62, 0.62), "r": 0.26, "c": Color(1.0, 0.08, 0.2), "e": 2.4},
 	"orb_big": {"s": Vector3(0.95, 0.95, 0.95), "r": 0.43, "c": Color(1.0, 0.3, 0.0), "e": 2.6},
 	"needle": {"s": Vector3(0.3, 0.3, 1.3), "r": 0.22, "c": Color(0.95, 0.1, 0.9), "e": 2.8},
+	"seeker": {"s": Vector3(0.42, 0.42, 1.0), "r": 0.3, "c": Color(0.75, 0.25, 1.0), "e": 3.4},
 }
 
 var game
@@ -70,6 +75,17 @@ func player_shot(kind: String, pos: Vector3, vel: Vector3, dmg: float, opts: Dic
 func enemy_shot(kind: String, pos: Vector3, vel: Vector3, dmg: float) -> void:
 	var b := _make(kind, pos, vel, dmg * game.enemy_dmg_mult)
 	b.life = 8.0
+	enemy_bullets.append(b)
+
+
+## A shot that turns towards the player for `seek_time` seconds, then flies
+## straight. It cannot be shot down: the player dodges it by letting it
+## run out of steering.
+func enemy_seeker(pos: Vector3, vel: Vector3, dmg: float, turn: float = 1.5, seek_time: float = 2.0) -> void:
+	var b := _make("seeker", pos, vel, dmg * game.enemy_dmg_mult)
+	b.life = 7.0
+	b.seek = turn
+	b.seek_time = seek_time
 	enemy_bullets.append(b)
 
 
@@ -133,6 +149,12 @@ func tick(delta: float) -> void:
 	i = enemy_bullets.size() - 1
 	while i >= 0:
 		var b2: B = enemy_bullets[i]
+		if b2.seek > 0.0 and b2.seek_time > 0.0 and pl.alive:
+			b2.seek_time -= delta
+			var want: Vector3 = pp - b2.node.position
+			want.y = 0.0
+			if want.length() > 0.5:
+				b2.vel = b2.vel.normalized().slerp(want.normalized(), clampf(b2.seek * delta, 0.0, 1.0)).normalized() * b2.vel.length()
 		var pos2: Vector3 = b2.node.position + b2.vel * delta
 		b2.life -= delta
 		var dead2 := b2.life <= 0.0 or _offscreen(pos2)
@@ -147,6 +169,8 @@ func tick(delta: float) -> void:
 		if dead2:
 			b2.node.queue_free()
 			enemy_bullets.remove_at(i)
+		elif b2.seek > 0.0:
+			_orient(b2, pos2)
 		else:
 			b2.node.position = pos2
 		i -= 1
