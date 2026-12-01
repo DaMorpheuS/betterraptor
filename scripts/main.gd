@@ -320,6 +320,8 @@ func _spacer(col: VBoxContainer, h: float) -> void:
 
 func _show_title() -> void:
 	state = S.TITLE
+	# Leaving for the title ends a winning streak.
+	Run.streak = Run.start_streak
 	_clear_game()
 	_show_hangar(true)
 	_dress_hangar({"rivet": 1}, 0.0, false, true)
@@ -331,7 +333,10 @@ func _show_title() -> void:
 	var lines: Array = [["A roguelike sky-shooter of steam and aether", 19, UI.BRASS],
 		["Move: WASD / arrows / mouse / stick     Fire: Space or left click     Bomb: Shift or right click     Pause: Esc", 13, UI.CREAM]]
 	if Run.best_score > 0:
-		lines.append(["Best run: %d sectors cleared, score %d" % [Run.best_sector, Run.best_score], 14, UI.AETHER])
+		var best := "Best run: %d sectors cleared, score %d" % [Run.best_sector, Run.best_score]
+		if Run.best_streak > 0:
+			best += "      Best streak: %d run%s won in a row" % [Run.best_streak, "" if Run.best_streak == 1 else "s"]
+		lines.append([best, 14, UI.AETHER])
 	_footer(lines)
 
 
@@ -437,7 +442,7 @@ func _on_player_dead() -> void:
 func _show_over(won: bool) -> void:
 	state = S.OVER
 	var cleared: int = Run.sector
-	Run.finish_run(cleared)
+	Run.finish_run(cleared, won)
 	_clear_game()
 	_show_hangar(true)
 	_dress_hangar(Run.weapons)
@@ -446,13 +451,15 @@ func _show_over(won: bool) -> void:
 		"Every sector cleared. The fleet is scrap." if won else "Shot down in sector %d of %d." % [cleared + 1, Run.MAX_SECTORS],
 		"Score  %d      Wrecks  %d      Seed  %d" % [Run.score, Run.kills, Run.seed_value],
 	]
+	if won:
+		lines.append("Runs in a row: %d      The next run is harder and carries %d bomb%s at most." % [Run.streak, Run.max_bombs(), "" if Run.max_bombs() == 1 else "s"])
 	Sfx.music("menu")
 	var col := _menu_column("THE SKIES ARE YOURS" if won else "SHIP LOST", 64, lines)
 	col.alignment = BoxContainer.ALIGNMENT_BEGIN
 	col.offset_top = 28
 	(col.get_parent() as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_plates(["NEW RUN", "TITLE"], [_new_run, _show_title])
+	_plates(["NEXT RUN" if won else "NEW RUN", "TITLE"], [_new_run, _show_title])
 	if Run.autoplay:
-		print("AUTOPLAY END won=%s sector=%d score=%d cogs=%d weapons=%s" % [won, cleared, Run.score, Run.cogs, Run.weapons])
+		print("AUTOPLAY END won=%s sector=%d score=%d cogs=%d streak=%d weapons=%s" % [won, cleared, Run.score, Run.cogs, Run.streak, Run.weapons])
 		get_tree().quit()

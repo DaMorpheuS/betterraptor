@@ -24,9 +24,10 @@ var fire_rate_mult: float = 1.0
 var damage_mult: float = 1.0
 var cog_mult: float = 1.0
 var magnet: float = 4.5
-## Most bombs the ship can carry. At the limit, bomb drops turn into cogs
-## and the shop does not sell them.
-const MAX_BOMBS := 5
+## Runs won in a row. Each win makes the next run harder: see `hp_mult()`
+## and the functions after it. A loss, or leaving for the title, resets it.
+var streak: int = 0
+var best_streak: int = 0
 ## Cogs paid for a bomb picked up with a full rack.
 const BOMB_COGS := 25
 var bombs: int = 2
@@ -45,6 +46,7 @@ var music_log: bool = false
 ## Shots that reached the player, counted even in god mode; used to compare bosses.
 var hits_taken: int = 0
 var start_sector: int = 0
+var start_streak: int = 0
 var start_screen: String = ""
 var forced_seed: int = 0
 var shot_prefix: String = ""
@@ -68,6 +70,9 @@ func _ready() -> void:
 			Engine.time_scale = float(a.get_slice("=", 1))
 		elif a.begins_with("--sector="):
 			start_sector = int(a.get_slice("=", 1))
+		elif a.begins_with("--streak="):
+			start_streak = int(a.get_slice("=", 1))
+			streak = start_streak
 		elif a.begins_with("--start="):
 			start_screen = a.get_slice("=", 1)
 		elif a.begins_with("--seed="):
@@ -95,7 +100,7 @@ func new_run() -> void:
 	damage_mult = 1.0
 	cog_mult = 1.0
 	magnet = 4.5
-	bombs = 2
+	bombs = mini(2, max_bombs())
 	weapons = {"rivet": 1}
 	passives = {}
 	reroll_cost = 15
@@ -128,7 +133,7 @@ func price(id: String) -> int:
 
 
 func buy(id: String) -> bool:
-	if id == "bomb" and bombs >= MAX_BOMBS:
+	if id == "bomb" and bombs >= max_bombs():
 		return false
 	var p := price(id)
 	if cogs < p:
@@ -161,13 +166,38 @@ func buy(id: String) -> bool:
 	return true
 
 
+## Most bombs the ship can carry: 5, one fewer per run won in a row, never
+## below 1. At the limit, bomb drops turn into cogs and the shop does not
+## sell them.
+func max_bombs() -> int:
+	return maxi(1, 5 - streak)
+
+
+## Health of everything hostile, per run won in a row. This is the only
+## number that keeps growing, so later runs get longer, not undodgeable.
+func hp_mult() -> float:
+	return 1.0 + 0.18 * streak
+
+
+## Enemy shot damage, levelling off after five wins.
+func streak_dmg_mult() -> float:
+	return 1.0 + 0.08 * mini(streak, 5)
+
+
+## Enemy shot speed, levelling off after five wins.
+func streak_speed_mult() -> float:
+	return 1.0 + 0.03 * mini(streak, 5)
+
+
 func add_cogs(n: int) -> void:
 	cogs += n
 
 
-func finish_run(sectors_cleared: int) -> void:
+func finish_run(sectors_cleared: int, won: bool) -> void:
+	streak = streak + 1 if won else 0
 	if autoplay or god:
 		return
+	best_streak = maxi(best_streak, streak)
 	if sectors_cleared > best_sector:
 		best_sector = sectors_cleared
 	if score > best_score:
@@ -175,6 +205,7 @@ func finish_run(sectors_cleared: int) -> void:
 	var cf := ConfigFile.new()
 	cf.set_value("record", "best_sector", best_sector)
 	cf.set_value("record", "best_score", best_score)
+	cf.set_value("record", "best_streak", best_streak)
 	cf.save(SAVE_PATH)
 
 
@@ -183,6 +214,7 @@ func _load_record() -> void:
 	if cf.load(SAVE_PATH) == OK:
 		best_sector = int(cf.get_value("record", "best_sector", 0))
 		best_score = int(cf.get_value("record", "best_score", 0))
+		best_streak = int(cf.get_value("record", "best_streak", 0))
 
 
 func _setup_input() -> void:

@@ -34,8 +34,8 @@ func setup(g, b, k: String, pos: Vector3, hp_v: float, first_shot: float) -> voi
 	boss = b
 	kind = k
 	position = pos
-	max_hp = hp_v
-	hp = hp_v
+	max_hp = hp_v * Run.hp_mult()
+	hp = max_hp
 	cd = first_shot
 	radius = 1.5 if k == "battery" else 1.7
 	value = 30 if k == "battery" else 45

@@ -22,6 +22,7 @@ Debug flags go after `--`:
 | `--god` | Player takes no damage |
 | `--fast=N` | Time scale |
 | `--seed=N` | Fixed run seed |
+| `--streak=N` | Start as if N runs were already won in a row (harder, fewer bombs) |
 | `--sector=N` | Start at sector index N (0-based) |
 | `--boss` | Skip the waves and go straight to the sector's boss |
 | `--music` | With `--autoplay`: play music and print each track as it starts |
@@ -272,6 +273,14 @@ Windows ones.
   Only the top third of the view shows above the cards, so the scene has
   no roof.
 - All owned weapons fire together while fire is held. Currency is "cogs".
+- Winning a run and choosing NEXT RUN starts a new run with a fresh ship
+  and `Run.streak` one higher. Per win in a row: hostile health +18%
+  (`Run.hp_mult()`, no limit), enemy shot damage +8% and shot speed +3%
+  (both level off after five wins), and the bomb limit `Run.max_bombs()`
+  drops by one from 5 down to 1. A loss or going back to the title resets
+  the streak. The best streak is saved with the record and shown on the
+  title screen. With a full bomb rack, bomb drops turn into cogs and the
+  shop does not sell bombs.
 
 ## Code map (`scripts/`)
 

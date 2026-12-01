@@ -56,8 +56,8 @@ var magnet_all: bool = false
 func _ready() -> void:
 	rng.randomize()
 	depth = Run.sector
-	bullet_speed_mult = 1.05 + 0.06 * depth
-	enemy_dmg_mult = 1.35 + 0.12 * depth
+	bullet_speed_mult = (1.05 + 0.06 * depth) * Run.streak_speed_mult()
+	enemy_dmg_mult = (1.35 + 0.12 * depth) * Run.streak_dmg_mult()
 
 	cam = Camera3D.new()
 	cam.fov = 35.0
@@ -87,7 +87,8 @@ func _ready() -> void:
 
 	hud = Hud.new()
 	add_child(hud)
-	hud.set_sector("Sector %d of %d  -  seed %d" % [depth + 1, Run.MAX_SECTORS, Run.seed_value])
+	var run_text := "Run %d  -  " % (Run.streak + 1) if Run.streak > 0 else ""
+	hud.set_sector("%sSector %d of %d  -  seed %d" % [run_text, depth + 1, Run.MAX_SECTORS, Run.seed_value])
 	hud.banner("SECTOR %d" % (depth + 1), level["title"], 2.6)
 
 	player = Player.new()
@@ -296,7 +297,7 @@ func _drop_cogs(pos: Vector3, value: int) -> void:
 
 ## A bomb drop, or the same worth in cogs when the rack is full.
 func _drop_bomb(pos: Vector3) -> void:
-	if Run.bombs < Run.MAX_BOMBS:
+	if Run.bombs < Run.max_bombs():
 		_spawn_pickup(pos, "bomb", 0)
 		return
 	var n := 5
@@ -331,7 +332,7 @@ func _tick_pickups(delta: float) -> void:
 						hud.banner("", "Hull repaired +20", 1.0)
 						Sfx.play("buy", -6.0)
 					"bomb":
-						if Run.bombs < Run.MAX_BOMBS:
+						if Run.bombs < Run.max_bombs():
 							Run.bombs += 1
 							hud.banner("", "Aether bomb +1", 1.0)
 						else:

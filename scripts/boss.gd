@@ -105,7 +105,7 @@ func setup(g, rng: RandomNumberGenerator, d: int) -> void:
 	depth = d
 	type = TYPES[clampi(d, 0, TYPES.size() - 1)]
 	boss_name = "The %s %s" % [PREFIX[rng.randi_range(0, PREFIX.size() - 1)], type["noun"]]
-	max_hp = type["hp"]
+	max_hp = float(type["hp"]) * Run.hp_mult()
 	hp = max_hp
 	value = 150 + 60 * d
 	move_style = type["move"]
@@ -142,7 +142,7 @@ func setup(g, rng: RandomNumberGenerator, d: int) -> void:
 			add_child(tur)
 			tur.setup(game, "turret", Vector3(pt.x * s, pt.y, pt.z))
 			tur.is_part = true
-			tur.max_hp = 45.0 + 30.0 * d
+			tur.max_hp = (45.0 + 30.0 * d) * Run.hp_mult()
 			tur.hp = tur.max_hp
 			turrets.append(tur)
 			game.targets.append(tur)

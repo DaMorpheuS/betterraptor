@@ -57,7 +57,7 @@ func setup(g, k: String, anchor_node: Node3D, terr, idx: int, rng: RandomNumberG
 	anchor = anchor_node
 	kind = k
 	var s: Dictionary = STATS[k]
-	max_hp = float(s["hp"]) * (1.0 + 0.3 * g.depth)
+	max_hp = float(s["hp"]) * (1.0 + 0.3 * g.depth) * Run.hp_mult()
 	hp = max_hp
 	ground_r = float(s["r"])
 	value = int(s["value"])
