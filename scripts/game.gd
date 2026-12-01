@@ -71,7 +71,7 @@ func _ready() -> void:
 	var lrng: RandomNumberGenerator = Run.sector_rng()
 	level = LevelGen.generate(lrng, depth, Run.biome_for(depth), half_w_top - 3.0)
 	var biome: Dictionary = level["biome"]
-	_build_world(biome)
+	build_world(self, biome)
 
 	terrain = Terrain.new()
 	terrain.game = self
@@ -96,7 +96,8 @@ func _ready() -> void:
 	player.setup(self)
 
 
-func _build_world(biome: Dictionary) -> void:
+## Sky, fog and sun for a biome. Also used by the biome tour.
+static func build_world(parent: Node, biome: Dictionary) -> void:
 	var env := Environment.new()
 	var sky_mat := ProceduralSkyMaterial.new()
 	var fog_c: Color = biome["fog"]
@@ -125,7 +126,7 @@ func _build_world(biome: Dictionary) -> void:
 	env.ssao_enabled = true
 	var we := WorldEnvironment.new()
 	we.environment = env
-	add_child(we)
+	parent.add_child(we)
 
 	var sun := DirectionalLight3D.new()
 	sun.light_color = biome["sun"]
@@ -135,7 +136,7 @@ func _build_world(biome: Dictionary) -> void:
 	sun.directional_shadow_max_distance = 95.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	sun.shadow_blur = 1.6
-	add_child(sun)
+	parent.add_child(sun)
 
 
 # ---------------------------------------------------------------- geometry

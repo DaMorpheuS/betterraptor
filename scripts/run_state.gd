@@ -94,13 +94,7 @@ func new_run() -> void:
 	weapons = {"rivet": 1}
 	passives = {}
 	reroll_cost = 15
-	# Shuffle the biome order from the run seed so no two sectors in a row match.
-	biome_order = LevelGen.BIOMES.keys()
-	for i in range(biome_order.size() - 1, 0, -1):
-		var j := rng.randi_range(0, i)
-		var tmp = biome_order[i]
-		biome_order[i] = biome_order[j]
-		biome_order[j] = tmp
+	biome_order = LevelGen.ORDER.duplicate()
 
 
 func biome_for(s: int) -> String:

@@ -4,10 +4,12 @@ extends Node3D
 
 const F = preload("res://scripts/ship_factory.gd")
 const M = preload("res://scripts/mats.gd")
+const Look = preload("res://scripts/ground_look.gd")
+const Scenery = preload("res://scripts/scenery.gd")
 
 const CHUNK_L := 48.0
 const CHUNK_W := 114.0
-const STEP := 3.0
+const STEP := 1.5
 const BASE_Y := -17.0
 const NUM := 3
 
@@ -22,10 +24,85 @@ var speed: float = 6.0
 var z_bottom: float = 34.0
 var chunks: Array = []
 var next_idx: int = 0
-var ground_mat: StandardMaterial3D
+var ground_mat: ShaderMaterial
+var water_mat: ShaderMaterial
 var clouds: Array = []
 ## Set by the game before setup(); without it no ground targets are placed.
 var game = null
+var _fire_cd: float = 1.0
+## Chunk index -> spots (chunk-local) that scenery must leave free. The
+## biome tour uses it for the buildings it puts down itself.
+var keep_clear: Dictionary = {}
+
+
+## A blob of lava thrown up out of a pool; it falls back and splashes.
+## Only for show: it stays far below the play plane.
+class Fireball extends Node3D:
+	var vel: Vector3
+	var floor_y: float
+	var ball: MeshInstance3D
+
+	func _process(delta: float) -> void:
+		vel.y -= 13.0 * delta
+		position += vel * delta
+		if position.y < floor_y and vel.y < 0.0:
+			if ball != null:
+				ball.queue_free()
+				ball = null
+				for c in get_children():
+					if c is CPUParticles3D:
+						c.emitting = false
+				var sp := CPUParticles3D.new()
+				sp.one_shot = true
+				sp.explosiveness = 1.0
+				sp.amount = 14
+				sp.lifetime = 0.7
+				sp.direction = Vector3(0, 1, 0)
+				sp.spread = 60.0
+				sp.initial_velocity_min = 2.0
+				sp.initial_velocity_max = 5.0
+				sp.gravity = Vector3(0, -12, 0)
+				sp.mesh = Scenery.F.sphere()
+				sp.scale_amount_min = 0.15
+				sp.scale_amount_max = 0.4
+				sp.material_override = Scenery.mat("ember")
+				sp.emitting = true
+				add_child(sp)
+				vel = Vector3.ZERO
+				get_tree().create_timer(1.4).timeout.connect(queue_free)
+			set_process(ball != null)
+
+
+func _fireballs(delta: float) -> void:
+	if biome.get("id", "") != "ash":
+		return
+	_fire_cd -= delta
+	if _fire_cd > 0.0:
+		return
+	_fire_cd = randf_range(0.35, 1.1)
+	for attempt in 8:
+		var ch: Dictionary = chunks[randi() % chunks.size()]
+		var x: float = randf_range(-30.0, 30.0)
+		var zl: float = randf_range(-CHUNK_L, 0.0)
+		var idx: int = ch["idx"]
+		if _h_local(idx, x, zl) > water - 0.03:
+			continue
+		var fb := Fireball.new()
+		fb.floor_y = _height(water)
+		fb.position = Vector3(x, fb.floor_y, zl)
+		fb.vel = Vector3(randf_range(-2.0, 2.0), randf_range(9.0, 15.0), randf_range(-2.0, 2.0))
+		var s: float = randf_range(0.45, 0.95)
+		fb.ball = Scenery.F.part(fb, Scenery.F.sphere(), Scenery.mat("fireball"), Vector3.ZERO, Vector3.ZERO, Vector3.ONE * s)
+		fb.ball.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var trail := Scenery.Fx.steam_trail(fb, Vector3.ZERO, 12, s * 0.5)
+		trail.lifetime = 0.5
+		trail.initial_velocity_min = 0.1
+		trail.initial_velocity_max = 0.4
+		trail.scale_amount_curve = Scenery.Fx.shrink_curve()
+		trail.color_ramp = null
+		trail.material_override = Scenery.mat("ember")
+		(ch["node"] as Node3D).add_child(fb)
+		return
 
 
 func setup(b: Dictionary, s: int, zb: float) -> void:
@@ -42,27 +119,16 @@ func setup(b: Dictionary, s: int, zb: float) -> void:
 	detail.noise_type = FastNoiseLite.TYPE_SIMPLEX
 	detail.frequency = 0.35
 
-	ground_mat = StandardMaterial3D.new()
-	ground_mat.vertex_color_use_as_albedo = true
-	ground_mat.roughness = 0.95
+	ground_mat = Look.ground(b["id"], water)
 
 	if water > 0.0:
 		var plane := PlaneMesh.new()
 		plane.size = Vector2(CHUNK_W + 40.0, 260.0)
-		var wm := StandardMaterial3D.new()
-		var wc: Color = b["water_color"]
-		wm.albedo_color = wc
-		wm.roughness = 0.12
-		wm.metallic = 0.35
-		var glow: float = float(b["water_glow"])
-		if glow > 0.0:
-			wm.emission_enabled = true
-			wm.emission = wc
-			wm.emission_energy_multiplier = glow
-			wm.roughness = 0.6
+		water_mat = Look.water(b["id"])
+		water_mat.set_shader_parameter("north0", z_bottom)
 		var w := MeshInstance3D.new()
 		w.mesh = plane
-		w.material_override = wm
+		w.material_override = water_mat
 		w.position = Vector3(0, _height(water), -40.0)
 		w.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(w)
@@ -80,14 +146,9 @@ func _height(h: float) -> float:
 	return BASE_Y + (maxf(h, water - 0.03) - 0.5) * 2.0 * amp
 
 
-func _color(h: float, x: float, n: float) -> Color:
-	var cols: Array = biome["colors"]
-	var span: float = maxf(0.05, 0.95 - water)
-	var k: float = clampf((h - water) / span, 0.0, 0.999) * (cols.size() - 1)
-	var i: int = int(k)
-	var c: Color = (cols[i] as Color).lerp(cols[i + 1], k - i)
-	var j: float = 1.0 + detail.get_noise_2d(x, n) * 0.09
-	return Color(c.r * j, c.g * j, c.b * j)
+## The real ground, which carries on down under the water.
+func _ground_y(h: float) -> float:
+	return BASE_Y + (h - 0.5) * 2.0 * amp
 
 
 func _add_chunk() -> void:
@@ -97,48 +158,56 @@ func _add_chunk() -> void:
 	var rows: int = int(CHUNK_L / STEP)
 	var north0: float = idx * CHUNK_L
 
-	# Height samples: row 0 is the chunk's top (far) edge.
-	var hs: Array = []
-	for r in rows + 1:
-		var row := PackedFloat32Array()
-		row.resize(cols + 1)
+	# Heights with one extra sample all round, so the normals at the chunk
+	# edge match the next chunk's and no seam shows. Row 0 is the far edge.
+	var w: int = cols + 3
+	var ys := PackedFloat32Array()
+	var hs := PackedFloat32Array()
+	for r in range(-1, rows + 2):
 		var n: float = north0 + CHUNK_L - r * STEP
-		for c in cols + 1:
-			row[c] = _h01(-CHUNK_W * 0.5 + c * STEP, n)
-		hs.append(row)
+		for c in range(-1, cols + 2):
+			var h: float = _h01(-CHUNK_W * 0.5 + c * STEP, n)
+			hs.append(h)
+			ys.append(_ground_y(h))
 
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var uv2s := PackedVector2Array()
+	var indices := PackedInt32Array()
+	for r in rows + 1:
+		for c in cols + 1:
+			var i: int = (r + 1) * w + c + 1
+			var x: float = -CHUNK_W * 0.5 + c * STEP
+			verts.append(Vector3(x, ys[i], -CHUNK_L + r * STEP))
+			normals.append(Vector3(-(ys[i + 1] - ys[i - 1]) / (2.0 * STEP), 1.0, -(ys[i + w] - ys[i - w]) / (2.0 * STEP)).normalized())
+			uvs.append(Vector2(x, north0 + CHUNK_L - r * STEP))
+			uv2s.append(Vector2(hs[i], 0.0))
 	for r in rows:
-		var z0: float = -CHUNK_L + r * STEP
-		var z1: float = z0 + STEP
-		var n0: float = north0 + CHUNK_L - r * STEP
-		var top: PackedFloat32Array = hs[r]
-		var bot: PackedFloat32Array = hs[r + 1]
 		for c in cols:
-			var x0: float = -CHUNK_W * 0.5 + c * STEP
-			var x1: float = x0 + STEP
-			var a := Vector3(x0, _height(top[c]), z0)
-			var b := Vector3(x1, _height(top[c + 1]), z0)
-			var cc := Vector3(x0, _height(bot[c]), z1)
-			var d := Vector3(x1, _height(bot[c + 1]), z1)
-			st.set_color(_color((top[c] + top[c + 1] + bot[c]) / 3.0, x0, n0))
-			st.add_vertex(a)
-			st.add_vertex(b)
-			st.add_vertex(cc)
-			st.set_color(_color((top[c + 1] + bot[c + 1] + bot[c]) / 3.0, x1, n0 + 1.3))
-			st.add_vertex(b)
-			st.add_vertex(d)
-			st.add_vertex(cc)
-	st.generate_normals()
+			var a: int = r * (cols + 1) + c
+			var cc: int = a + cols + 1
+			indices.append_array([a, a + 1, cc, a + 1, cc + 1, cc])
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_TEX_UV2] = uv2s
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 
 	var node := Node3D.new()
 	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
+	mi.mesh = mesh
 	mi.material_override = ground_mat
 	node.add_child(mi)
 	var plan := _plan_ground(idx)
-	_add_props(node, idx, plan)
+	var clear: Array = plan.duplicate()
+	for spot: Vector3 in keep_clear.get(idx, []):
+		clear.append({"kind": "depot", "pos": spot})
+	Scenery.scatter(self, node, idx, clear)
 	add_child(node)
 	chunks.append({"node": node, "idx": idx})
 	_place(chunks[-1])
@@ -202,6 +271,11 @@ func _plan_ground(idx: int) -> Array:
 			if not afloat and h < water + 0.06:
 				continue
 			var pos := Vector3(x, _height(h), zl)
+			if kind == "depot" or kind == "flak":
+				# Buildings stand on the highest ground under them; their
+				# plinth reaches down to the lowest.
+				for o in [Vector2(-2, -2), Vector2(2, -2), Vector2(-2, 2), Vector2(2, 2)]:
+					pos.y = maxf(pos.y, y_at(idx, x + o.x, zl + o.y))
 			var clear := true
 			for g in plan:
 				if (g["pos"] as Vector3).distance_to(pos) < 7.5:
@@ -211,82 +285,6 @@ func _plan_ground(idx: int) -> Array:
 				plan.append({"kind": kind, "pos": pos, "rng": rng})
 				break
 	return plan
-
-
-func _add_props(node: Node3D, idx: int, plan: Array = []) -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = hash([seed_v, idx, 9])
-	var style: String = biome["props"]
-	var count: int = 46 if style == "city" else 20
-	var rock := M.metal("prop_rock_" + style, (biome["colors"][1] as Color).darkened(0.25), 0.0, 0.95)
-	var brick := M.metal("prop_brick", Color(0.3, 0.18, 0.14), 0.0, 0.9)
-	var slate := M.metal("prop_slate", Color(0.2, 0.2, 0.23), 0.1, 0.8)
-	var ice := M.metal("prop_ice", Color(0.75, 0.9, 1.0), 0.3, 0.15)
-	for i in count:
-		var x: float = rng.randf_range(-CHUNK_W * 0.42, CHUNK_W * 0.42)
-		var zl: float = rng.randf_range(-CHUNK_L + 2.0, -2.0)
-		var h: float = _h01(x, idx * CHUNK_L - zl)
-		if h < water + 0.04:
-			continue
-		var y: float = _height(h)
-		var taken := false
-		for g in plan:
-			var gp: Vector3 = g["pos"]
-			if Vector2(gp.x - x, gp.z - zl).length() < 5.0:
-				taken = true
-				break
-		if taken:
-			continue
-		var roll: float = rng.randf()
-		match style:
-			"city":
-				if roll < 0.75:
-					var bh: float = rng.randf_range(1.5, 6.0)
-					var bw: float = rng.randf_range(2.0, 4.5)
-					F.part(node, F.box(), brick if rng.randf() < 0.6 else slate, Vector3(x, y + bh * 0.5, zl), Vector3.ZERO, Vector3(bw, bh, rng.randf_range(2.0, 4.5)))
-					if rng.randf() < 0.4:
-						F.part(node, F.box(), M.glow("window", Color(1.0, 0.75, 0.3), 2.0), Vector3(x, y + bh + 0.05, zl), Vector3.ZERO, Vector3(bw * 0.5, 0.1, 0.5))
-				else:
-					_chimney(node, Vector3(x, y, zl), rng.randf_range(4.0, 8.0))
-			"rocks":
-				if roll < 0.8:
-					var s: float = rng.randf_range(1.2, 3.6)
-					F.part(node, F.box(), rock, Vector3(x, y + s * 0.2, zl), Vector3(rng.randf_range(-20, 20), rng.randf_range(0, 90), rng.randf_range(-20, 20)), Vector3(s, s * 0.8, s * 1.2))
-				elif roll < 0.92:
-					_tank(node, Vector3(x, y, zl), rng.randf_range(1.2, 2.2))
-				else:
-					_chimney(node, Vector3(x, y, zl), rng.randf_range(3.0, 6.0))
-			"docks":
-				if roll < 0.5:
-					_tank(node, Vector3(x, y, zl), rng.randf_range(1.0, 2.0))
-				elif roll < 0.8:
-					F.part(node, F.sphere(), M.metal("prop_tree", Color(0.16, 0.32, 0.14), 0.0, 0.9), Vector3(x, y + 0.9, zl), Vector3.ZERO, Vector3.ONE * rng.randf_range(1.6, 3.0))
-				else:
-					_chimney(node, Vector3(x, y, zl), rng.randf_range(3.0, 5.0))
-			"spikes":
-				if roll < 0.8:
-					var sh: float = rng.randf_range(2.0, 6.5)
-					F.part(node, F.cone(), ice, Vector3(x, y + sh * 0.45, zl), Vector3(rng.randf_range(-12, 12), 0, rng.randf_range(-12, 12)), Vector3(sh * 0.4, sh, sh * 0.4))
-				else:
-					_tank(node, Vector3(x, y, zl), rng.randf_range(1.2, 2.0))
-			"spires":
-				if roll < 0.75:
-					var sh2: float = rng.randf_range(2.5, 7.5)
-					F.part(node, F.cone(), slate, Vector3(x, y + sh2 * 0.45, zl), Vector3(rng.randf_range(-10, 10), 0, rng.randf_range(-10, 10)), Vector3(sh2 * 0.45, sh2, sh2 * 0.45))
-				else:
-					_chimney(node, Vector3(x, y, zl), rng.randf_range(3.0, 6.0))
-
-
-func _tank(node: Node3D, pos: Vector3, r: float) -> void:
-	F.part(node, F.cyl(), M.copper(), pos + Vector3(0, r * 0.5, 0), Vector3.ZERO, Vector3(r * 2.0, r, r * 2.0))
-	F.part(node, F.sphere(), M.brass(), pos + Vector3(0, r, 0), Vector3.ZERO, Vector3(r * 2.0, r * 0.9, r * 2.0))
-	F.part(node, F.torus(), M.iron(), pos + Vector3(0, r * 0.6, 0), Vector3.ZERO, Vector3(r * 2.1, r, r * 2.1))
-
-
-func _chimney(node: Node3D, pos: Vector3, h: float) -> void:
-	F.part(node, F.cyl(), M.metal("prop_brick", Color(0.3, 0.18, 0.14), 0.0, 0.9), pos + Vector3(0, h * 0.5, 0), Vector3.ZERO, Vector3(1.3, h, 1.3))
-	F.part(node, F.cyl(), M.furnace(), pos + Vector3(0, h + 0.02, 0), Vector3.ZERO, Vector3(0.9, 0.06, 0.9))
-	F.part(node, F.torus(), M.brass(), pos + Vector3(0, h * 0.9, 0), Vector3.ZERO, Vector3(1.5, 1.0, 1.5))
 
 
 func _make_clouds() -> void:
@@ -309,6 +307,8 @@ func _make_clouds() -> void:
 
 func tick(delta: float) -> void:
 	scroll += speed * delta
+	if water_mat != null:
+		water_mat.set_shader_parameter("north0", z_bottom + scroll)
 	for ch in chunks:
 		_place(ch)
 	var first: Dictionary = chunks[0]
@@ -317,6 +317,7 @@ func tick(delta: float) -> void:
 		fn.queue_free()
 		chunks.remove_at(0)
 		_add_chunk()
+	_fireballs(delta)
 	for c in clouds:
 		var n: Node3D = c["node"]
 		n.position.z += float(c["speed"]) * delta

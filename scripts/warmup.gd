@@ -14,12 +14,17 @@ const Boss = preload("res://scripts/boss.gd")
 const Ship = preload("res://scripts/clockwork_ship.gd")
 const M = preload("res://scripts/mats.gd")
 const UI = preload("res://scripts/ui.gd")
+const Scenery = preload("res://scripts/scenery.gd")
+const Depots = preload("res://scripts/depots.gd")
+const Look = preload("res://scripts/ground_look.gd")
+const LevelGen = preload("res://scripts/level_gen.gd")
 
 const MIN_FRAMES := 8
 const QUIET_FRAMES := 5
 const MAX_FRAMES := 600
 
 var build_hangar: Callable
+var build_dock: Callable
 
 
 func _ready() -> void:
@@ -49,6 +54,15 @@ func _run() -> void:
 		add_child(hangar)
 		await _settle()
 		hangar.queue_free()
+		await get_tree().process_frame
+
+	# The drydock, with the ship standing on its wheels.
+	if build_dock.is_valid():
+		var dock: Node3D = build_dock.call()
+		add_child(dock)
+		dock.skip()
+		await _settle()
+		dock.queue_free()
 		await get_tree().process_frame
 
 	var game := _build_sector()
@@ -111,6 +125,37 @@ func _build_sector() -> Node3D:
 		anchor.position = Vector3(lerpf(-11.0, 11.0, float(i) / maxf(1.0, gkinds.size() - 1.0)), -8.0, -8.0)
 		game.terrain.add_child(anchor)
 		game.spawn_ground(gkinds[i], anchor, 0, grng)
+
+	# The scenery, depot and ruin of every biome, and each biome's ground
+	# and water (one shader each, but drawn once per biome to be sure).
+	var skinds: Array = Scenery.all_kinds()
+	for i in skinds.size():
+		var mi := MeshInstance3D.new()
+		mi.mesh = Scenery.mesh(skinds[i])
+		mi.position = Vector3(-12.0 + (i % 9) * 3.0, -9.0, -6.0 + (i / 9) * 4.0)
+		mi.scale = Vector3.ONE * 0.4
+		game.add_child(mi)
+	for i in LevelGen.ORDER.size():
+		var id: String = LevelGen.ORDER[i]
+		var d: Node3D = Depots.build(id)
+		d.position = Vector3(-12.0 + i * 4.5, -9.0, 8.0)
+		d.scale = Vector3.ONE * 0.5
+		game.add_child(d)
+		var r := Node3D.new()
+		r.position = Vector3(-12.0 + i * 4.5, -9.0, 12.0)
+		r.scale = Vector3.ONE * 0.5
+		game.add_child(r)
+		Depots.ruin(r, id)
+		for kind in 2:
+			if kind == 1 and float(LevelGen.BIOMES[id]["water"]) <= 0.0:
+				continue
+			var q := MeshInstance3D.new()
+			q.mesh = PlaneMesh.new()
+			q.material_override = Look.ground(id, 0.3) if kind == 0 else Look.water(id)
+			q.position = Vector3(-12.0 + i * 3.0, -8.0 + kind * 0.5, 15.0)
+			game.add_child(q)
+	for m in ["ice", "beam", "fireball"]:
+		Scenery.F.part(game, Scenery.F.sphere(), Scenery.mat(m), Vector3(-10.0, -6.0, 2.0))
 
 	var looks: Array = Bullets.LOOK.keys()
 	for i in looks.size():

@@ -1,32 +1,47 @@
 extends RefCounted
 ## Procedural sector generation: biome plus a timeline of enemy spawn events.
 
+## One biome per sector, in this order.
+const ORDER := ["forest", "rust", "sea", "frost", "ash", "city"]
+
 const BIOMES := {
+	"forest": {
+		"id": "forest",
+		"title": "The Gearwood",
+		"colors": [Color(0.3, 0.26, 0.16), Color(0.2, 0.36, 0.14), Color(0.14, 0.29, 0.11), Color(0.36, 0.38, 0.3)],
+		"water": 0.3, "water_color": Color(0.1, 0.26, 0.24), "water_glow": 0.0,
+		"amp": 6.5, "freq": 0.03, "fog": Color(0.62, 0.74, 0.62), "sun": Color(1.0, 0.95, 0.8), "props": "forest",
+	},
 	"rust": {
+		"id": "rust",
 		"title": "The Rust Wastes",
 		"colors": [Color(0.26, 0.14, 0.1), Color(0.48, 0.25, 0.13), Color(0.62, 0.38, 0.2), Color(0.74, 0.55, 0.36)],
 		"water": 0.0, "water_color": Color(0, 0, 0), "water_glow": 0.0,
 		"amp": 7.0, "freq": 0.03, "fog": Color(0.8, 0.55, 0.35), "sun": Color(1.0, 0.9, 0.75), "props": "rocks",
 	},
 	"sea": {
+		"id": "sea",
 		"title": "The Boiler Sea",
 		"colors": [Color(0.8, 0.74, 0.52), Color(0.34, 0.5, 0.22), Color(0.24, 0.38, 0.18), Color(0.55, 0.53, 0.47)],
 		"water": 0.56, "water_color": Color(0.08, 0.3, 0.42), "water_glow": 0.0,
 		"amp": 6.0, "freq": 0.028, "fog": Color(0.6, 0.75, 0.85), "sun": Color(1.0, 0.95, 0.85), "props": "docks",
 	},
 	"frost": {
+		"id": "frost",
 		"title": "The Frostworks",
 		"colors": [Color(0.55, 0.65, 0.75), Color(0.8, 0.86, 0.92), Color(0.93, 0.95, 0.98), Color(1.0, 1.0, 1.0)],
 		"water": 0.42, "water_color": Color(0.35, 0.6, 0.75), "water_glow": 0.0,
 		"amp": 8.0, "freq": 0.032, "fog": Color(0.78, 0.86, 0.95), "sun": Color(0.9, 0.95, 1.0), "props": "spikes",
 	},
 	"ash": {
+		"id": "ash",
 		"title": "The Cinder Fields",
 		"colors": [Color(0.3, 0.12, 0.08), Color(0.17, 0.15, 0.15), Color(0.26, 0.24, 0.24), Color(0.4, 0.38, 0.37)],
 		"water": 0.4, "water_color": Color(1.0, 0.35, 0.05), "water_glow": 2.2,
 		"amp": 7.5, "freq": 0.034, "fog": Color(0.5, 0.25, 0.15), "sun": Color(1.0, 0.75, 0.6), "props": "spires",
 	},
 	"city": {
+		"id": "city",
 		"title": "Cogtown Sprawl",
 		"colors": [Color(0.24, 0.22, 0.2), Color(0.34, 0.3, 0.26), Color(0.42, 0.36, 0.3), Color(0.5, 0.44, 0.36)],
 		"water": 0.36, "water_color": Color(0.1, 0.17, 0.18), "water_glow": 0.0,

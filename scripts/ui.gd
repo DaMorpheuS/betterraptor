@@ -11,11 +11,13 @@ const GREEN := Color(0.55, 0.85, 0.4)
 static var _font: Font
 
 
+## Cinzel ships with the game (fonts/), so the lettering is the same on
+## every machine. It has no lower case: small letters show as small capitals.
 static func font() -> Font:
 	if _font == null:
-		var f := SystemFont.new()
-		f.font_names = PackedStringArray(["Cinzel", "IM Fell English", "Georgia", "DejaVu Serif", "Liberation Serif", "serif"])
-		f.font_weight = 700
+		var f := FontVariation.new()
+		f.base_font = load("res://fonts/Cinzel.ttf")
+		f.variation_opentype = {TextServerManager.get_primary_interface().name_to_tag("wght"): 700}
 		_font = f
 	return _font
 

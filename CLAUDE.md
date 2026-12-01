@@ -29,6 +29,8 @@ Debug flags go after `--`:
 | `--start=ship` | Model studio: shows the clockwork ship through a fixed camera sequence |
 | `--start=foes` | Enemy line-up: the clockwork enemy and ground models next to the ship, then a pass round each (48 s) |
 | `--start=bosses` | Boss studio: each clockwork boss hull in turn, from above and then low (48 s) |
+| `--start=drydock` | The drydock on its own: a damaged ship lands, the cards show, a part is fitted, it takes off (13 s) |
+| `--start=biomes` | Biome tour: each biome for 8 s, low and then from the game camera, with its depot and ruin (48 s) |
 | `--shot=PREFIX --shot-at=3,9` | Save `PREFIX_0.png`, ... at those game-seconds, then quit |
 
 How changes are verified:
@@ -134,9 +136,33 @@ Windows ones.
   down 14% with a short echo in ffmpeg. New voice lines go in `sounds/` and
   in the `VOICE` table in `sfx.gd`.
 - No physics engine. Collision is circle tests on the XZ plane (`hit_test`).
-- A run is 6 sectors (`Run.MAX_SECTORS`). Everything about a sector (biome,
-  wave timeline, boss) comes from `Run.sector_rng()`, seeded by run seed and
+- A run is 6 sectors (`Run.MAX_SECTORS`). Everything about a sector (wave
+  timeline, boss) comes from `Run.sector_rng()`, seeded by run seed and
   sector, so a seed reproduces a run. Hull carries over; shield resets.
+- Each sector has its own biome, in a fixed order (`LevelGen.ORDER`):
+  forest (The Gearwood), desert (The Rust Wastes), Boiler Sea, Frostworks,
+  Cinder Fields, Cogtown.
+- Ground and water: one ground shader and one water shader for all biomes
+  (`ground_look.gd`), steered by the numbers in `LOOK` per biome. The
+  ground carries on down under the water, which is see-through in the
+  shallows; the same water shader does sea, ice (cracks, snow drifts) and
+  lava (drifting crust, glow). Its `north0` is updated every tick so the
+  surface scrolls with the terrain.
+- Scenery (`scenery.gd`): each kind (tree, rock, house, ...) is modelled
+  once from parts, baked into one mesh and drawn per terrain chunk as a
+  MultiMesh, with a tint per instance. `_forest()`, `_city()` and so on
+  decide what stands where. Scenery keeps clear of ground targets and of
+  the rows that crawlers and gunboats drive along. A new kind needs a case
+  in `_build()` and its name in `all_kinds()` (for the loading screen).
+- Depots (`depots.gd`) are a different building per biome (sawmill, pump
+  station, dock warehouse, boiler house, blast furnace, works), each with
+  a brass cog, and `ruin()` builds what is left when one is destroyed.
+- Slopes: depots and flak towers stand on the highest ground under them
+  and have a plinth or drum that reaches down to the lowest. Crawlers take
+  the mean height under their track ends and lean with the slope
+  (`ground._ride()`).
+- In the Cinder Fields fireballs jump out of the lava (`terrain.Fireball`).
+  They are only for show and stay far below the play plane.
 - Ground targets (`ground.gd`) stand on the terrain far below the play plane:
   depots (do not shoot; drop cogs, sometimes a bomb or repair), flak guns,
   crawler tanks (from sector 2) and gunboats (biomes with water). The terrain
@@ -207,13 +233,44 @@ Windows ones.
   (`Foes.GROUND_KINDS`); `ground.gd` wraps them, aims them and calls
   `fired()`. The flak tower is a round brick drum whose walls go 4 units
   below its origin, so it stands clear on sloping ground; its wreck leaves
-  the stump. Depots still have the old primitive look.
-- The shop keeps a gap above the cards where the turntable ship shows; a
-  bought part pops into place on it (`shop.bought`, `main._dress_hangar()`).
+  the stump.
+- The shop keeps a gap above the cards where the parked ship shows; a
+  bought part pops into place on it (`shop.bought`, `main._open_shop()`).
 - The Aether Lance fires from one wing at a time until level 3, then from
   both.
 - Flying enemies that overlap push each other apart (`game._separate()`).
+- The hangar (title, game over, victory) is dressed by
+  `title_art.gd`: plated floor with mist, furnace mouths in the back wall,
+  two coils that arc, and a geared turntable under the ship.
+- The title screen's name is a sign in the hangar, not text: a riveted
+  nameplate on an iron frame behind the turntable. Its big wheel runs in a
+  ring of upward teeth on the turntable, and `Art.Drive` sets the whole
+  gear train from the turntable's angle, so it cannot drift out of mesh.
+  The sizes are tied together by `SIGN_SCALE`, `SIGN_MODULE`, `SIGN_TEETH`
+  and `CROWN_TEETH`: change one and the ring's radius follows. The sign is
+  hidden on the other hangar screens, and the title uses a wider, flatter
+  camera (`TITLE_EYE`) to fit it.
+- Menus on the title, game-over and victory screens are brass plates that
+  hang in front of the hangar camera (`Art.Menu`, placed by
+  `main._plates()`): mouse, keyboard and gamepad all work. They read the
+  input themselves, so any Control on those screens must ignore the mouse.
+- Fonts are shipped in `fonts/` (both SIL Open Font License, licence texts
+  beside them): Rye for the nameplate, Cinzel (weight 700) for all other
+  text via `UI.font()`. Cinzel has no lower case; small letters show as
+  small capitals.
 - Between sectors: the drydock shop with 4 random offers, repair and restock.
+- The shop's backdrop is its own scene, the drydock (`drydock.gd`), not
+  the title's hangar: a hangar bay seen from just above eye level. The
+  ship flies in through the door on the left with its wheels down, lands,
+  rolls onto its spot (`_place()`, 3.8 s, any key skips), and the cards
+  appear at `landed`. A purchase calls `fitted()` (crane, weld light,
+  sparks); `set_hull()` makes a damaged ship smoke until it is repaired.
+  LAUNCH plays the take-off (`_leave()`, 2.1 s) and the sector starts at
+  `departed`. The bot skips both. The ship is drawn 1.8 times larger there
+  (`SHIP_SCALE`) so it is aircraft-sized next to the workshop gear, and
+  its undercarriage is part of the drydock scene, not of the ship model.
+  Only the top third of the view shows above the cards, so the scene has
+  no roof.
 - All owned weapons fire together while fire is held. Currency is "cogs".
 
 ## Code map (`scripts/`)
@@ -226,7 +283,11 @@ Windows ones.
 | `warmup.gd` | Startup loading screen that draws one of everything so shaders compile before play |
 | `game.gd` | One sector: world, camera, spawning, pickups, ramming, state machine up to the boss |
 | `level_gen.gd` | Biome table and wave timeline generation |
-| `terrain.gd` | Scrolling noise terrain chunks, props, water, clouds; places ground targets |
+| `terrain.gd` | Scrolling noise terrain chunks, water, clouds, lava fireballs; places ground targets |
+| `ground_look.gd` | Ground and water shaders and their numbers per biome |
+| `scenery.gd` | Trees, rocks, ice, basalt, city blocks: baked meshes, placed per biome and drawn in batches |
+| `depots.gd` | The depot building of each biome and its ruin |
+| `biome_viewer.gd` | Biome tour for `--start=biomes` |
 | `player.gd` | Movement, weapons, shield, bomb, autoplay bot |
 | `enemy.gd` | Enemy stats and behaviours; also boss turrets (`is_part`) |
 | `ground.gd` | Ground targets: depot, flak gun, crawler tank, gunboat (`is_ground`) |
@@ -244,6 +305,9 @@ Windows ones.
 | `foe_viewer.gd` | Enemy line-up for `--start=foes` |
 | `clockwork_bosses.gd` | Clockwork hulls for the six bosses and the Citadel's battery and boiler, with their moving parts |
 | `boss_viewer.gd` | Boss studio for `--start=bosses` |
+| `drydock.gd` | The shop's hangar bay: hall, deck, crane, and the ship's landing, parking and take-off |
+| `drydock_viewer.gd` | Drydock sequence for `--start=drydock` |
+| `title_art.gd` | Hangar dressing, geared turntable, the nameplate sign and its gear drive, the brass-plate menu |
 | `weapons.gd` | Weapon and passive upgrade data |
 | `shop.gd`, `hud.gd`, `ui.gd` | Drydock screen, in-flight HUD, shared UI styling |
 

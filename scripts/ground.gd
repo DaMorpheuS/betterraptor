@@ -10,6 +10,7 @@ const F = preload("res://scripts/ship_factory.gd")
 const M = preload("res://scripts/mats.gd")
 const Fx = preload("res://scripts/fx.gd")
 const Foes = preload("res://scripts/clockwork_foes.gd")
+const Depots = preload("res://scripts/depots.gd")
 
 ## "r" is the real radius down on the ground; it looks smaller from above.
 const STATS := {
@@ -70,6 +71,8 @@ func setup(g, k: String, anchor_node: Node3D, terr, idx: int, rng: RandomNumberG
 		foe = Foes.new(k)
 		foe.rotation.y = PI
 		model.add_child(foe)
+	elif k == "depot":
+		model = Depots.build(terrain.biome["id"])
 	else:
 		model = F.ground_model(k, variant)
 	anchor.add_child(model)
@@ -188,12 +191,88 @@ func _drive(delta: float) -> void:
 	var blocked: bool = absf(probe) > X_LIMIT or (wet if kind == "crawler" else not wet)
 	if blocked:
 		dir = -dir
-		model.rotation.y = PI * 0.5 * dir
+		if kind != "crawler":
+			model.rotation.y = PI * 0.5 * dir
 		return
 	p.x = nx
 	if kind == "crawler":
-		p.y = terrain.y_at(chunk_idx, nx, p.z)
+		_ride(p, delta)
 	anchor.position = p
+
+
+## Sets a crawler on the slope under it: its height is the mean of the
+## ground under its four track ends, and it leans the way the ground does.
+func _ride(p: Vector3, delta: float) -> void:
+	var fx := 1.7
+	var fz := 1.2
+	var e: float = terrain.y_at(chunk_idx, p.x + fx, p.z)
+	var w: float = terrain.y_at(chunk_idx, p.x - fx, p.z)
+	var s: float = terrain.y_at(chunk_idx, p.x, p.z + fz)
+	var n: float = terrain.y_at(chunk_idx, p.x, p.z - fz)
+	p.y = maxf((e + w + s + n) * 0.25, terrain.y_at(chunk_idx, p.x, p.z)) + 0.12
+	anchor.position.y = p.y
+	var up := Vector3(-(e - w) / (2.0 * fx), 1.0, -(s - n) / (2.0 * fz)).normalized()
+	var fwd := Vector3(dir, 0, 0)
+	var z_axis := (fwd - up * fwd.dot(up)).normalized()
+	var want := Basis(up.cross(z_axis), up, z_axis)
+	model.basis = model.basis.orthonormalized().slerp(want, clampf(delta * 5.0, 0.0, 1.0))
+
+
+## A destroyed gunboat goes down by the stern: it lists and settles first,
+## then the bow lifts and the hull slides under, with steam where the hot
+## boiler meets the water.
+func _sink() -> void:
+	if foe != null:
+		foe.set_process(false)
+	_set_overlay(null)
+	var side := 1.0 if randf() < 0.5 else -1.0
+	var tw := model.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(model, "position:y", -0.7, 1.6).set_trans(Tween.TRANS_SINE)
+	tw.tween_property(model, "rotation:x", -0.3, 1.6).set_trans(Tween.TRANS_SINE)
+	tw.tween_property(model, "rotation:z", 0.3 * side, 1.6).set_trans(Tween.TRANS_SINE)
+	tw.chain().tween_property(model, "position:y", -7.5, 4.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_property(model, "rotation:x", -1.05, 3.4).set_trans(Tween.TRANS_SINE)
+	tw.tween_property(model, "rotation:z", 0.55 * side, 4.2)
+	tw.chain().tween_callback(model.queue_free)
+
+	# On lava the hull burns as it goes under: flames along its length and
+	# black smoke instead of steam.
+	var lava: bool = terrain.biome["id"] == "ash"
+	var steam := Fx.steam_trail(anchor, Vector3(0, 0.3, 0), 22, ground_r * (0.55 if lava else 0.4))
+	steam.direction = Vector3(0, 1, 0)
+	steam.spread = 35.0
+	steam.initial_velocity_min = 1.5
+	steam.initial_velocity_max = 4.0
+	steam.lifetime = 2.0 if lava else 1.4
+	steam.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	steam.emission_sphere_radius = ground_r * 0.5
+	if lava:
+		steam.color_ramp = Fx.smoke_ramp()
+	_fade_out(steam, 5.4, 2.2)
+	if lava:
+		var fire := Fx.steam_trail(anchor, Vector3(0, 0.4, 0), 40, ground_r * 0.3)
+		fire.material_override = M.furnace()
+		fire.color_ramp = null
+		fire.scale_amount_curve = Fx.shrink_curve()
+		fire.direction = Vector3(0, 1, 0)
+		fire.spread = 14.0
+		fire.initial_velocity_min = 2.0
+		fire.initial_velocity_max = 4.5
+		fire.lifetime = 0.7
+		fire.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+		fire.emission_box_extents = Vector3(ground_r * 0.8, 0.15, ground_r * 0.3)
+		_fade_out(fire, 5.6, 0.8)
+
+
+## Stops a particle emitter after `burn` seconds and frees it once the last
+## particles have gone.
+func _fade_out(p: CPUParticles3D, burn: float, tail: float) -> void:
+	var tw := p.create_tween()
+	tw.tween_interval(burn)
+	tw.tween_callback(func() -> void: p.emitting = false)
+	tw.tween_interval(tail)
+	tw.tween_callback(p.queue_free)
 
 
 ## Swaps the model for what is left of it. Called once, when destroyed.
@@ -201,12 +280,12 @@ func wreck() -> void:
 	if not is_instance_valid(anchor):
 		return
 	if kind == "gunboat":
-		var tw := model.create_tween().set_parallel(true)
-		tw.tween_property(model, "position:y", -2.2, 1.6).set_ease(Tween.EASE_IN)
-		tw.tween_property(model, "rotation:z", 0.5, 1.6)
-		tw.chain().tween_callback(model.queue_free)
+		_sink()
 		return
 	model.queue_free()
+	if kind == "depot":
+		Depots.ruin(anchor, terrain.biome["id"])
+		return
 	var r := ground_r
 	var soot := M.metal("wreck", Color(0.07, 0.06, 0.06), 0.2, 0.9)
 	if kind == "flak":

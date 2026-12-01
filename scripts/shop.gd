@@ -4,6 +4,8 @@ extends Control
 signal launch
 ## Something was bought: the ship on the turntable may have changed.
 signal bought
+## The hull was repaired.
+signal repaired
 
 const UI = preload("res://scripts/ui.gd")
 const W = preload("res://scripts/weapons.gd")
@@ -210,6 +212,7 @@ func _on_repair() -> void:
 		Run.hull += amount
 		Sfx.play("buy", -4.0)
 		_refresh()
+		repaired.emit()
 	else:
 		Sfx.play("deny", -6.0)
 
