@@ -294,6 +294,7 @@ func _make_clouds() -> void:
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.albedo_color = Color(1.0, 0.98, 0.94, 0.07)
+	M.keep("clouds", mat)
 	for i in 7:
 		var c := Node3D.new()
 		c.position = Vector3(rng.randf_range(-34.0, 34.0), rng.randf_range(-11.0, -5.0), rng.randf_range(-60.0, 30.0))

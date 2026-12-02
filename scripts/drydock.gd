@@ -186,6 +186,7 @@ func _build_hall() -> void:
 	tex.fill_from = Vector2(0, 0)
 	tex.fill_to = Vector2(0, 1)
 	var sky := StandardMaterial3D.new()
+	M.keep("dock_sky", sky)
 	sky.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	sky.albedo_texture = tex
 	var sky_mi := MeshInstance3D.new()
@@ -199,6 +200,7 @@ func _build_hall() -> void:
 	add_child(sky_mi)
 	# Soft shafts of light slanting in through the door.
 	var shaft := StandardMaterial3D.new()
+	M.keep("dock_shaft", shaft)
 	shaft.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	shaft.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	shaft.blend_mode = BaseMaterial3D.BLEND_MODE_ADD

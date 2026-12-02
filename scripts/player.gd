@@ -54,6 +54,7 @@ func setup(g) -> void:
 	bubble = MeshInstance3D.new()
 	bubble.mesh = F.sphere()
 	bubble.material_override = bubble_mat
+	M.keep("player_bubble", bubble_mat)
 	bubble.scale = Vector3(4.6, 2.0, 4.6)
 	bubble.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(bubble)

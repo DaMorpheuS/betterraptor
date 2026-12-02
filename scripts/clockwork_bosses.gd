@@ -60,6 +60,7 @@ func _init(hull: String = "airship", colour: Color = Color(0.22, 0.48, 0.4)) -> 
 	accent = colour
 	paint = P.paint(colour)
 	core_mat = StandardMaterial3D.new()
+	M.keep("boss_core", core_mat)
 	core_mat.albedo_color = Color(1.0, 0.4, 0.1)
 	core_mat.emission_enabled = true
 	core_mat.emission = Color(1.0, 0.4, 0.1)
@@ -399,6 +400,7 @@ func _build_mantis() -> void:
 func _build_twin() -> void:
 	var arc_mat := M.glow("boss_arc", Color(1.0, 0.15, 0.9), 5.0)
 	_glow_mat = StandardMaterial3D.new()
+	M.keep("boss_glow", _glow_mat)
 	_glow_mat.albedo_color = Color(0.6, 0.3, 0.22)
 	_glow_mat.metallic = 0.9
 	_glow_mat.roughness = 0.4

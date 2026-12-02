@@ -22,6 +22,7 @@ Debug flags go after `--`:
 | `--god` | Player takes no damage |
 | `--fast=N` | Time scale |
 | `--seed=N` | Fixed run seed |
+| `--perf` | Print frame rate, slowest frame and shader compile counts every second |
 | `--streak=N` | Start as if N runs were already won in a row (harder, fewer bombs) |
 | `--sector=N` | Start at sector index N (0-based) |
 | `--boss` | Skip the waves and go straight to the sector's boss |
@@ -89,6 +90,17 @@ Notes:
   appear in a sector (enemy kind, ground target, bullet look, pickup, effect
   with its own material) must be reachable from `_build_sector()` there, or it will
   freeze the game the first time it shows up.
+- Never build a new material per effect or per sector (`StandardMaterial3D.new()`
+  in code that runs during play). When the last material of its kind is
+  freed its compiled shader goes with it, and the next one compiles again
+  mid-play; on a slow machine that is a low frame rate for the first
+  sector. Take materials from `mats.gd` and fade a single object with its
+  `transparency`. A material that one object must own goes through
+  `M.keep(key, mat)`, which holds the first one for the whole session.
+- To check: move `shader_cache` and `vulkan` out of the game's user data
+  folder, run with `--perf --autoplay --god --fast=6` (on NVIDIA also
+  `__GL_SHADER_DISK_CACHE=0`) and look at the `(+N)` after
+  `PERF warm-up done`. A whole run should compile fewer than ten.
 
 ## Linux build
 
@@ -103,6 +115,28 @@ Windows ones.
    must reach `AUTOPLAY END won=true`.
 4. `cd build && tar -czf BetterRaptor-linux-test.tar.gz -C linux BetterRaptor.x86_64`
    (tar keeps the file executable).
+
+## macOS build
+
+The preset "macOS" builds a universal app (Intel and Apple Silicon) as a
+zip that holds `Better Raptor.app`, signed ad hoc by Godot itself. It
+needs `macos.zip` from the same templates archive, in the same folder as
+the other templates. Apple Silicon requires the project setting
+`rendering/textures/vram_compression/import_etc2_astc`, which is on.
+
+1. Run the script-error check and the import, as for Windows.
+2. `mkdir -p build/macos && godot --headless --path . --export-release "macOS" build/macos/BetterRaptor.zip`
+3. `cp build/macos/BetterRaptor.zip build/BetterRaptor-macos-test.zip`
+
+Notes:
+
+- It cannot be run on the dev machine; a tester on a Mac is the first
+  real check. Never tried on Apple hardware, so performance is unknown.
+- The app is not signed with an Apple developer account or notarised, so
+  macOS blocks it on first start. The tester right-clicks the app and
+  chooses Open, or allows it under System Settings, Privacy & Security.
+  If macOS calls it "damaged": `xattr -cr "Better Raptor.app"` in a
+  terminal, in the folder where the app is.
 
 ## Design
 

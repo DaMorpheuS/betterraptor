@@ -270,6 +270,9 @@ static func tex(kind: String) -> Texture2D:
 	return t
 
 
+static var _made: Dictionary = {}
+
+
 static func _shader(code: String) -> Shader:
 	if not _shaders.has(code):
 		var s := Shader.new()
@@ -288,11 +291,19 @@ static func _mat(code: String, values: Dictionary) -> ShaderMaterial:
 	return m
 
 
+## One material per biome, made once and reused by every sector: a fresh
+## material per sector makes the renderer compile again at sector start.
 static func ground(biome_id: String, water_level: float) -> ShaderMaterial:
-	var m := _mat(GROUND, LOOK[biome_id]["g"])
-	m.set_shader_parameter("water_level", water_level)
-	return m
+	var key := "g_%s_%.3f" % [biome_id, water_level]
+	if not _made.has(key):
+		var m := _mat(GROUND, LOOK[biome_id]["g"])
+		m.set_shader_parameter("water_level", water_level)
+		_made[key] = m
+	return _made[key]
 
 
 static func water(biome_id: String) -> ShaderMaterial:
-	return _mat(WATER, LOOK[biome_id]["w"])
+	var key := "w_" + biome_id
+	if not _made.has(key):
+		_made[key] = _mat(WATER, LOOK[biome_id]["w"])
+	return _made[key]

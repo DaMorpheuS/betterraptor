@@ -20,7 +20,7 @@ const Look = preload("res://scripts/ground_look.gd")
 const LevelGen = preload("res://scripts/level_gen.gd")
 
 const MIN_FRAMES := 8
-const QUIET_FRAMES := 5
+const QUIET_FRAMES := 12
 const MAX_FRAMES := 600
 
 var build_hangar: Callable
@@ -70,6 +70,21 @@ func _run() -> void:
 	game.queue_free()
 	await get_tree().process_frame
 
+	# Every other biome as a real sector: its terrain, water and scenery are
+	# then drawn with the same meshes and batches as in play. A stand-in
+	# mesh is not enough, because the renderer compiles per kind of mesh.
+	for i in range(1, Run.MAX_SECTORS):
+		Run.sector = i
+		var other: Node3D = Game.new()
+		other.process_mode = Node.PROCESS_MODE_DISABLED
+		add_child(other)
+		await _settle()
+		other.queue_free()
+		await get_tree().process_frame
+	Run.sector = Run.start_sector
+
+	if Run.perf:
+		print("PERF warm-up done, compiled=%d" % Run.compiled())
 	finished.emit()
 	queue_free()
 
@@ -190,11 +205,4 @@ func _settle() -> void:
 
 
 func _compiled() -> int:
-	var n := 0
-	for what in [RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_CANVAS,
-			RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_MESH,
-			RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_SURFACE,
-			RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW,
-			RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION]:
-		n += RenderingServer.get_rendering_info(what)
-	return n
+	return Run.compiled()

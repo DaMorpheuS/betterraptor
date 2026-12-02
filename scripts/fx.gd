@@ -121,19 +121,13 @@ func explosion(pos: Vector3, size: float = 1.0, color: Color = Color(1.0, 0.55, 
 	# Fireball flash.
 	var ball := MeshInstance3D.new()
 	ball.mesh = F.sphere()
-	var bm := StandardMaterial3D.new()
-	bm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	bm.albedo_color = Color(1.0, 0.85, 0.5, 0.9)
-	bm.emission_enabled = true
-	bm.emission = color
-	bm.emission_energy_multiplier = 4.0
-	ball.material_override = bm
+	ball.material_override = M.flash_glow(color)
 	ball.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	ball.scale = Vector3.ONE * 0.4 * size
 	root.add_child(ball)
 	var tw := ball.create_tween().set_parallel(true)
 	tw.tween_property(ball, "scale", Vector3.ONE * 3.0 * size, 0.3).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-	tw.tween_property(bm, "albedo_color:a", 0.0, 0.3)
+	tw.tween_property(ball, "transparency", 1.0, 0.3)
 	tw.chain().tween_callback(ball.queue_free)
 
 	var light := OmniLight3D.new()
@@ -235,16 +229,10 @@ func shockwave(pos: Vector3, color: Color = Color(0.4, 0.95, 1.0), max_scale: fl
 	var root := _burst_root(pos, 0.8)
 	var ring := MeshInstance3D.new()
 	ring.mesh = F.torus()
-	var m := StandardMaterial3D.new()
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.albedo_color = Color(color.r, color.g, color.b, 0.9)
-	m.emission_enabled = true
-	m.emission = color
-	m.emission_energy_multiplier = 4.0
-	ring.material_override = m
+	ring.material_override = M.flash_glow(color)
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	ring.scale = Vector3(1, 1, 1)
 	root.add_child(ring)
 	var tw := ring.create_tween().set_parallel(true)
 	tw.tween_property(ring, "scale", Vector3(max_scale, 2.0, max_scale), 0.7).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
-	tw.tween_property(m, "albedo_color:a", 0.0, 0.7)
+	tw.tween_property(ring, "transparency", 1.0, 0.7)

@@ -268,6 +268,7 @@ func _build(hull: String, accent_i: int) -> Array:
 			half_span = 6.0
 		"citadel":
 			var shield := StandardMaterial3D.new()
+			M.keep("citadel_shield", shield)
 			shield.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 			shield.albedo_color = Color(1.0, 0.25, 0.85, 0.3)
 			shield.emission_enabled = true

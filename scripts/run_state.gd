@@ -46,6 +46,13 @@ var music_log: bool = false
 ## Shots that reached the player, counted even in god mode; used to compare bosses.
 var hits_taken: int = 0
 var start_sector: int = 0
+## Print frame rate and shader compile counts every second.
+var perf: bool = false
+var _perf_t: float = 0.0
+var _perf_frames: int = 0
+var _perf_worst: float = 0.0
+var _perf_last: int = 0
+var _perf_clock: int = 0
 var start_streak: int = 0
 var start_screen: String = ""
 var forced_seed: int = 0
@@ -62,6 +69,8 @@ func _ready() -> void:
 			autoplay = true
 		elif a == "--god":
 			god = true
+		elif a == "--perf":
+			perf = true
 		elif a == "--boss":
 			boss_only = true
 		elif a == "--music":
@@ -82,6 +91,55 @@ func _ready() -> void:
 		elif a.begins_with("--shot-at="):
 			for s in a.get_slice("=", 1).split(","):
 				shot_times.append(float(s))
+
+
+func _process(_delta: float) -> void:
+	if not perf:
+		return
+	# Real time, so the numbers hold under --fast as well.
+	var now := Time.get_ticks_usec()
+	if _perf_clock == 0:
+		_perf_clock = now
+		return
+	var dt := (now - _perf_clock) / 1000000.0
+	_perf_clock = now
+	_perf_t += dt
+	_perf_frames += 1
+	_perf_worst = maxf(_perf_worst, dt)
+	if _perf_t >= 1.0:
+		var n := compiled()
+		print("PERF t=%.0f fps=%d worst_ms=%.0f compiled=%d (+%d) %s" % [now / 1000000.0, int(round(_perf_frames / _perf_t)), _perf_worst * 1000.0, n, n - _perf_last, compiled_by_kind()])
+		_perf_last = n
+		_perf_t = 0.0
+		_perf_frames = 0
+		_perf_worst = 0.0
+
+
+## Shader pipelines the renderer has compiled since the start.
+func compiled() -> int:
+	var n := 0
+	for what in [RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_CANVAS,
+			RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_MESH,
+			RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_SURFACE,
+			RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW,
+			RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION]:
+		n += RenderingServer.get_rendering_info(what)
+	return n
+
+
+## The same count split by why the pipeline was compiled. "draw" is the
+## kind that makes the game wait: the shader was first needed mid-frame.
+func compiled_by_kind() -> String:
+	var names := ["canvas", "mesh", "surface", "draw", "special"]
+	var kinds := [RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_CANVAS,
+			RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_MESH,
+			RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_SURFACE,
+			RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW,
+			RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION]
+	var out: Array = []
+	for i in kinds.size():
+		out.append("%s=%d" % [names[i], RenderingServer.get_rendering_info(kinds[i])])
+	return " ".join(out)
 
 
 func new_run() -> void:

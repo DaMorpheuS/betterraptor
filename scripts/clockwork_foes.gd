@@ -349,6 +349,7 @@ func _build_lancer() -> void:
 	F.cylz(gun, P.gunmetal(), Vector3(0, 0, -0.6), 0.075, 1.5)
 	F.cylz(gun, P.iron(), Vector3(0, 0, -1.36), 0.1, 0.1)
 	_coil_mat = StandardMaterial3D.new()
+	M.keep("foe_coil", _coil_mat)
 	_coil_mat.albedo_color = Color(0.55, 0.3, 0.2)
 	_coil_mat.metallic = 0.9
 	_coil_mat.roughness = 0.4
