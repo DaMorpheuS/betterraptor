@@ -163,8 +163,10 @@ Notes:
   Vorbis, which loops without the gap mp3 has. A very quiet intro is not
   silence to the script: measure it and pass the extra seconds to cut
   (level2 2.5, level3 1.5, level6 0.5). Originals are kept in `music_src/`,
-  which is not in git or in the build. The tracks' origin and licence are
-  not recorded here; settle that before any public release.
+  which is not in git or in the build. The tracks were made specially
+  for this project and are free of licence restrictions (stated by the
+  project owner, 2 December 2026), so they may be shipped in public
+  builds.
 - The title screen says the game's name: `Sfx.say("title")` plays
   `sounds/better_raptor.wav` (not in autoplay runs). The clip was generated
   with Piper, voice `en_US-joe-medium` (CC0), length scale 1.6, then pitched
