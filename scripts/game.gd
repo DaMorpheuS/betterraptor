@@ -124,9 +124,11 @@ static func build_world(parent: Node, biome: Dictionary) -> void:
 	env.fog_depth_begin = 40.0
 	env.fog_depth_end = 105.0
 	env.fog_density = 0.55
-	env.ssao_enabled = true
+	env.ssao_enabled = not Run.gfx_low
 	var we := WorldEnvironment.new()
 	we.environment = env
+	# The options panel switches these two while the sector runs.
+	we.add_to_group("gfx_env")
 	parent.add_child(we)
 
 	var sun := DirectionalLight3D.new()
@@ -135,7 +137,8 @@ static func build_world(parent: Node, biome: Dictionary) -> void:
 	sun.rotation_degrees = Vector3(-56, -38, 0)
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 95.0
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if Run.gfx_low else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.add_to_group("gfx_sun")
 	sun.shadow_blur = 1.6
 	parent.add_child(sun)
 

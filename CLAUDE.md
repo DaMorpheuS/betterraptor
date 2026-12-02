@@ -22,6 +22,8 @@ Debug flags go after `--`:
 | `--god` | Player takes no damage |
 | `--fast=N` | Time scale |
 | `--seed=N` | Fixed run seed |
+| `--res=N` | Draw the 3D scene N lines high (720, 1080, 1440, 2160, 2880), whatever is saved |
+| `--low` | Low effects, whatever is saved |
 | `--perf` | Print frame rate, slowest frame and shader compile counts every second |
 | `--streak=N` | Start as if N runs were already won in a row (harder, fewer bombs) |
 | `--sector=N` | Start at sector index N (0-based) |
@@ -309,6 +311,17 @@ Notes:
   Only the top third of the view shows above the cards, so the scene has
   no roof.
 - All owned weapons fire together while fire is held. Currency is "cogs".
+- Graphics settings live in `Run` (`gfx_lines`, `gfx_low`, `fullscreen`)
+  and are changed in the options panel (`options.gd`), reached from the
+  OPTIONS plate on the title screen and from the pause screen.
+  `Run.apply_gfx()` puts them to work at once: the 3D scene is drawn
+  `gfx_lines` high (default 1080, never more than the window) and scaled
+  up, while text and menus keep the window's own resolution; low effects
+  switch off the ambient shading, halve the shadow map and use two
+  shadow steps instead of four. A world built with `game.build_world()`
+  follows a change through the groups `gfx_env` and `gfx_sun`. Settings
+  are saved in `user://settings.cfg` and ignored in bot and screenshot
+  runs.
 - Winning a run and choosing NEXT RUN starts a new run with a fresh ship
   and `Run.streak` one higher. Per win in a row: hostile health +18%
   (`Run.hp_mult()`, no limit), enemy shot damage +8% and shot speed +3%
@@ -353,6 +366,7 @@ Notes:
 | `drydock.gd` | The shop's hangar bay: hall, deck, crane, and the ship's landing, parking and take-off |
 | `drydock_viewer.gd` | Drydock sequence for `--start=drydock` |
 | `title_art.gd` | Hangar dressing, geared turntable, the nameplate sign and its gear drive, the brass-plate menu |
+| `options.gd` | Options panel: 3D resolution, effects, fullscreen |
 | `weapons.gd` | Weapon and passive upgrade data |
 | `shop.gd`, `hud.gd`, `ui.gd` | Drydock screen, in-flight HUD, shared UI styling |
 

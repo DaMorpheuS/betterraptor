@@ -10,6 +10,7 @@ const Spinner = preload("res://scripts/spinner.gd")
 const Art = preload("res://scripts/title_art.gd")
 const DrydockViewer = preload("res://scripts/drydock_viewer.gd")
 const Drydock = preload("res://scripts/drydock.gd")
+const Options = preload("res://scripts/options.gd")
 const Warmup = preload("res://scripts/warmup.gd")
 const Ship = preload("res://scripts/clockwork_ship.gd")
 const BossViewer = preload("res://scripts/boss_viewer.gd")
@@ -38,6 +39,9 @@ var _launching: bool = false
 var ui_layer: CanvasLayer
 var screen: Control
 var pause_box: Control
+var top_layer: CanvasLayer
+var options: Control
+var _resume_btn: Button
 var _clock: float = 0.0
 var _shot_i: int = 0
 var _warming: bool = true
@@ -52,16 +56,27 @@ func _ready() -> void:
 	pause_box = ColorRect.new()
 	(pause_box as ColorRect).color = Color(0, 0, 0, 0.55)
 	pause_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var pl := UI.label("PAUSED\n\nEsc to resume", 44, UI.BRASS)
+	var pc := CenterContainer.new()
+	pc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	pause_box.add_child(pc)
+	var pcol := VBoxContainer.new()
+	pcol.add_theme_constant_override("separation", 14)
+	pc.add_child(pcol)
+	var pl := UI.label("PAUSED", 44, UI.BRASS)
 	pl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	pl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	pl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	pause_box.add_child(pl)
+	pcol.add_child(pl)
+	_resume_btn = UI.button("RESUME", 22)
+	_resume_btn.custom_minimum_size = Vector2(260, 0)
+	_resume_btn.pressed.connect(_set_paused.bind(false))
+	pcol.add_child(_resume_btn)
+	var opt_btn := UI.button("OPTIONS", 22)
+	opt_btn.pressed.connect(_open_options)
+	pcol.add_child(opt_btn)
 	pause_box.visible = false
-	var top := CanvasLayer.new()
-	top.layer = 10
-	add_child(top)
-	top.add_child(pause_box)
+	top_layer = CanvasLayer.new()
+	top_layer.layer = 10
+	add_child(top_layer)
+	top_layer.add_child(pause_box)
 
 	if Run.start_screen == "drydock":
 		_warming = false
@@ -125,10 +140,32 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("pause") and state == S.PLAY:
-		var p := not get_tree().paused
-		get_tree().paused = p
-		pause_box.visible = p
-		_mouse(not p)
+		_set_paused(not get_tree().paused)
+
+
+func _set_paused(p: bool) -> void:
+	get_tree().paused = p
+	pause_box.visible = p
+	_mouse(not p)
+	if p:
+		_resume_btn.grab_focus()
+
+
+## The options panel, over the title screen or the pause screen.
+func _open_options() -> void:
+	if options != null and is_instance_valid(options):
+		return
+	options = Options.new()
+	options.closed.connect(_options_closed)
+	top_layer.add_child(options)
+
+
+func _options_closed() -> void:
+	options = null
+	if plates != null and is_instance_valid(plates):
+		plates.live = true
+	if get_tree().paused:
+		_resume_btn.grab_focus()
 
 
 func _mouse(hidden: bool) -> void:
@@ -328,7 +365,7 @@ func _show_title() -> void:
 	_mouse(false)
 	Sfx.music("menu")
 	Sfx.say("title")
-	_plates(["LAUNCH", "QUIT"], [_new_run, func(): get_tree().quit()])
+	_plates(["LAUNCH", "OPTIONS", "QUIT"], [_new_run, _open_options, func(): get_tree().quit()])
 	# The name is the sign in the hangar; only the small print is text.
 	var lines: Array = [["A roguelike sky-shooter of steam and aether", 19, UI.BRASS],
 		["Move: WASD / arrows / mouse / stick     Fire: Space or left click     Bomb: Shift or right click     Pause: Esc", 13, UI.CREAM]]

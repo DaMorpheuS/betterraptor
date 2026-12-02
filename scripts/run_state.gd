@@ -7,6 +7,18 @@ const LevelGen = preload("res://scripts/level_gen.gd")
 
 const MAX_SECTORS := 6
 const SAVE_PATH := "user://record.cfg"
+const SETTINGS_PATH := "user://settings.cfg"
+## 3D resolutions on offer, as lines, and what they are called.
+const RES := [720, 1080, 1440, 2160, 2880]
+const RES_NAMES := {720: "720p", 1080: "1080p", 1440: "1440p", 2160: "4K", 2880: "5K"}
+
+## Graphics settings, changed in the options panel. `gfx_lines` is the
+## height the 3D scene is drawn at; text and menus always use the window's
+## own resolution. `gfx_low` drops the ambient shading and lightens the
+## shadows.
+var gfx_lines: int = 1080
+var gfx_low: bool = false
+var fullscreen: bool = false
 
 var seed_value: int = 0
 var rng := RandomNumberGenerator.new()
@@ -69,6 +81,10 @@ func _ready() -> void:
 			autoplay = true
 		elif a == "--god":
 			god = true
+		elif a == "--low":
+			_flag_low = true
+		elif a.begins_with("--res="):
+			_flag_res = int(a.get_slice("=", 1))
 		elif a == "--perf":
 			perf = true
 		elif a == "--boss":
@@ -91,6 +107,75 @@ func _ready() -> void:
 		elif a.begins_with("--shot-at="):
 			for s in a.get_slice("=", 1).split(","):
 				shot_times.append(float(s))
+	_load_settings()
+
+
+var _flag_low: bool = false
+var _flag_res: int = 0
+
+
+## The 3D resolutions this screen can show, lowest first.
+func res_choices() -> Array:
+	var screen_h: int = DisplayServer.screen_get_size(DisplayServer.window_get_current_screen()).y
+	var out: Array = []
+	for r: int in RES:
+		if r <= screen_h or out.size() < 2:
+			out.append(r)
+	return out
+
+
+func res_name(lines: int) -> String:
+	return RES_NAMES.get(lines, "%dp" % lines)
+
+
+## Puts the graphics settings to work. Safe to call at any time.
+func apply_gfx() -> void:
+	var want := DisplayServer.WINDOW_MODE_FULLSCREEN if fullscreen else DisplayServer.WINDOW_MODE_WINDOWED
+	var now := DisplayServer.window_get_mode()
+	var is_full := now == DisplayServer.WINDOW_MODE_FULLSCREEN or now == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
+	if is_full != fullscreen:
+		DisplayServer.window_set_mode(want)
+	RenderingServer.directional_shadow_atlas_set_size(2048 if gfx_low else 4096, true)
+	_rescale()
+	for n in get_tree().get_nodes_in_group("gfx_env"):
+		(n as WorldEnvironment).environment.ssao_enabled = not gfx_low
+	for n in get_tree().get_nodes_in_group("gfx_sun"):
+		(n as DirectionalLight3D).directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if gfx_low else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+
+
+## The 3D scene is drawn at `gfx_lines` high, or at the window's height if
+## that is lower, and scaled up to the window.
+func _rescale() -> void:
+	var root := get_tree().root
+	var h: int = maxi(1, root.size.y)
+	root.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	root.scaling_3d_scale = clampf(float(gfx_lines) / h, 0.25, 1.0)
+
+
+func save_settings() -> void:
+	if autoplay or shot_prefix != "":
+		return
+	var cf := ConfigFile.new()
+	cf.set_value("graphics", "lines", gfx_lines)
+	cf.set_value("graphics", "low", gfx_low)
+	cf.set_value("graphics", "fullscreen", fullscreen)
+	cf.save(SETTINGS_PATH)
+
+
+## Saved settings are left alone in bot runs and screenshot runs, so those
+## come out the same on every machine. `--res=N` and `--low` override.
+func _load_settings() -> void:
+	var cf := ConfigFile.new()
+	if not autoplay and shot_prefix == "" and cf.load(SETTINGS_PATH) == OK:
+		gfx_lines = int(cf.get_value("graphics", "lines", gfx_lines))
+		gfx_low = bool(cf.get_value("graphics", "low", gfx_low))
+		fullscreen = bool(cf.get_value("graphics", "fullscreen", fullscreen))
+	if _flag_res > 0:
+		gfx_lines = _flag_res
+	if _flag_low:
+		gfx_low = true
+	get_tree().root.size_changed.connect(_rescale)
+	apply_gfx()
 
 
 func _process(_delta: float) -> void:
@@ -108,7 +193,8 @@ func _process(_delta: float) -> void:
 	_perf_worst = maxf(_perf_worst, dt)
 	if _perf_t >= 1.0:
 		var n := compiled()
-		print("PERF t=%.0f fps=%d worst_ms=%.0f compiled=%d (+%d) %s" % [now / 1000000.0, int(round(_perf_frames / _perf_t)), _perf_worst * 1000.0, n, n - _perf_last, compiled_by_kind()])
+		var root := get_tree().root
+		print("PERF t=%.0f fps=%d worst_ms=%.0f 3d=%dx%d compiled=%d (+%d) %s" % [now / 1000000.0, int(round(_perf_frames / _perf_t)), _perf_worst * 1000.0, int(root.size.x * root.scaling_3d_scale), int(root.size.y * root.scaling_3d_scale), n, n - _perf_last, compiled_by_kind()])
 		_perf_last = n
 		_perf_t = 0.0
 		_perf_frames = 0
